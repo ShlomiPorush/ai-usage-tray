@@ -862,8 +862,6 @@ namespace costats.App
                         sp.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>()));
 
                     services.AddSingleton<ISignalSource, CopilotPersonalSource>();
-                    // Google Antigravity: starts the official agy CLI briefly, at most
-                    // once per the user's minimum interval, and reads its statusline quota.
                     services.AddSingleton<IAgyProbeRunner>(sp => new AgyProbeRunner(
                         sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AgyProbeRunner>>()));
                     services.AddSingleton<ISignalSource>(sp => new AntigravityAgySource(

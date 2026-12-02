@@ -74,7 +74,6 @@ public sealed class RestoredUsageTests
     public void The_stored_antigravity_quota_round_trips_without_any_email_and_expires_per_bucket()
     {
         var quota = new AgyQuotaReading(
-            "Google AI Plus",
             new AgyQuotaBucket("gemini", "weekly", 100, Now.AddDays(4)),
             new AgyQuotaBucket("gemini", "5h", 20, Now.AddHours(-1)),
             [new ScopedQuota("Claude & GPT", "Weekly", 0, null, false)]);
@@ -87,7 +86,21 @@ public sealed class RestoredUsageTests
         Assert.Equal(100, read.Quota.GeminiWeekly!.UsedPercent);
         Assert.Null(read.Quota.GeminiFiveHour);
         Assert.Single(read.Quota.OtherQuotas);
-        Assert.Equal("Google AI Plus", read.Quota.PlanTier);
+    }
+
+    [Fact]
+    public void A_stored_antigravity_quota_from_an_older_version_with_a_plan_is_still_read()
+    {
+        var text = $$"""
+            {"version":1,"completedAt":"{{Now.AddMinutes(-10):O}}","plan":"Antigravity Starter Quota",
+             "geminiWeekly":{"family":"gemini","window":"weekly","usedPercent":40,"resetsAt":"{{Now.AddDays(3):O}}"},
+             "geminiFiveHour":null,"other":[]}
+            """;
+
+        var read = AgyStoredQuota.Parse(text, Now)!;
+
+        Assert.Equal(40, read.Quota.GeminiWeekly!.UsedPercent);
+        Assert.DoesNotContain("Starter", AgyStoredQuota.Serialize(read.Quota, read.CompletedAt), StringComparison.Ordinal);
     }
 
     [Theory]

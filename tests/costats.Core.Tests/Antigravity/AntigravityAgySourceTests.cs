@@ -63,7 +63,7 @@ public sealed class AntigravityAgySourceTests
         Assert.NotNull(success.Usage);
         Assert.Equal(ReadingSource.Cli, success.Source);
         Assert.Equal("Updated 08:00", success.StatusSummary);
-        Assert.Equal("Google AI Plus", success.Identity!.Plan);
+        Assert.Null(success.Identity!.Plan);
         Assert.Null(success.Identity.Email);
         Assert.Equal(100, success.Usage!.WeekUsed);
 
@@ -424,7 +424,7 @@ public sealed class AntigravityAgySourceTests
         new(_settings, _runner, null, _time, TimeSpan.FromMilliseconds(20));
 
     private AgyProbeResult Success() =>
-        new(AgyProbeStatus.Success, AgyQuotaParser.Parse(AgyFixtures.RealPayload).Reading, CompletedAt: _time.Now);
+        new(AgyProbeStatus.Success, AgyFixtures.Reading(AgyFixtures.UsageOutput), CompletedAt: _time.Now);
 
     private static async Task WaitUntil(Func<bool> condition)
     {

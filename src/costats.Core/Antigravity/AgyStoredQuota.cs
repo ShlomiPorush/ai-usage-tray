@@ -9,8 +9,8 @@ public sealed record AgyStoredQuotaReading(AgyQuotaReading Quota, DateTimeOffset
 /// <summary>
 /// The last successful Antigravity quota, kept in <c>last-quota.json</c> so a
 /// restarted app can show it while the probe schedule still waits. It holds
-/// the plan and the buckets only; the account email is never part of an
-/// <see cref="AgyQuotaReading"/>.
+/// the buckets only. A file written by an older version may also hold a plan
+/// name, which is ignored.
 /// </summary>
 public static class AgyStoredQuota
 {
@@ -24,7 +24,6 @@ public static class AgyStoredQuota
         var file = new StoredFile(
             Version,
             completedAt.ToUniversalTime(),
-            quota.PlanTier,
             ToStored(quota.GeminiWeekly),
             ToStored(quota.GeminiFiveHour),
             quota.OtherQuotas.Select(other => new StoredScoped(other.Label, other.Group, other.UsedPercent, other.ResetsAt, other.IsActive)).ToList());
@@ -73,7 +72,7 @@ public static class AgyStoredQuota
             return null;
         }
 
-        return new AgyStoredQuotaReading(new AgyQuotaReading(file.Plan, weekly, fiveHour, others), completedAt);
+        return new AgyStoredQuotaReading(new AgyQuotaReading(weekly, fiveHour, others), completedAt);
     }
 
     private static StoredBucket? ToStored(AgyQuotaBucket? bucket) =>
@@ -88,7 +87,6 @@ public static class AgyStoredQuota
     private sealed record StoredFile(
         int Version,
         DateTimeOffset CompletedAt,
-        string? Plan,
         StoredBucket? GeminiWeekly,
         StoredBucket? GeminiFiveHour,
         IReadOnlyList<StoredScoped>? Other);

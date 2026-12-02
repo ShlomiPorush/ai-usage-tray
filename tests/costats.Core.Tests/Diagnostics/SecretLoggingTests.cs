@@ -406,20 +406,18 @@ public sealed class SecretLoggingTests : IDisposable
     [Fact]
     public async Task Antigravity_runner_and_source_never_log_the_email_or_payload_text()
     {
-        // Stand-in for agy: cmd.exe copies a payload that holds an email, the
-        // way agy's statusline would. The real agy is never started.
         const string email = "secret.person@example.com";
         const string modelName = "Gemini 3.8 Flash (High) private-model-marker";
         var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
         var success = Path.Combine(_root, "agy success.json");
         var unsupported = Path.Combine(_root, "agy unsupported.json");
         await File.WriteAllTextAsync(success, """
-            {"agent_state":"idle","plan_tier":"Google AI Plus","email":"EMAIL","model":{"id":"MODEL"},
-             "quota":{"gemini-weekly":{"remaining_fraction":0.4,"reset_time":"2026-11-04T12:58:07Z","reset_in_seconds":478030}}}
+            {"email":"EMAIL","status":"SUCCESS","response":"MODEL","command":{"name":"usage","data":{"groups":[
+              {"name":"Gemini Models","description":"MODEL","buckets":[{"id":"gemini-weekly","remaining_fraction":0.4,"reset_time":"2026-11-04T12:58:07Z"}]}]}}}
             """.Replace("EMAIL", email, StringComparison.Ordinal).Replace("MODEL", modelName, StringComparison.Ordinal));
         await File.WriteAllTextAsync(unsupported, """
-            {"agent_state":"idle","email":"EMAIL","model":{"id":"MODEL"},
-             "quota":{"3p-weekly":{"remaining_fraction":0.4,"reset_time":"2026-11-04T12:58:07Z"}}}
+            {"email":"EMAIL","status":"SUCCESS","response":"MODEL","command":{"name":"usage","data":{"groups":[
+              {"name":"Claude & GPT Models","description":"MODEL","buckets":[{"id":"3p-weekly","remaining_fraction":0.4,"reset_time":"2026-11-04T12:58:07Z"}]}]}}}
             """.Replace("EMAIL", email, StringComparison.Ordinal).Replace("MODEL", modelName, StringComparison.Ordinal));
 
         var logger = new CapturingLogger();
@@ -428,8 +426,9 @@ public sealed class SecretLoggingTests : IDisposable
         {
             BasePath = Path.Combine(_root, "antigravity"),
             ResolveExecutable = () => cmd,
-            CommandLine = (_, _) => $"\"{cmd}\" /d /c copy /y \"{payload}\" payload.json >nul & ping -n 30 127.0.0.1 >nul",
-            Deadline = TimeSpan.FromSeconds(2)
+            VersionCommandLine = _ => $"\"{cmd}\" /d /c echo 1.5.22",
+            UsageCommandLine = (_, _) => $"\"{cmd}\" /d /c type \"{payload}\"",
+            Deadline = TimeSpan.FromSeconds(10)
         });
         var settings = new AppSettings { AntigravityEnabled = true, AntigravityMinIntervalMinutes = 5 };
         var sourceLogger = new CapturingLogger<costats.Infrastructure.Antigravity.AntigravityAgySource>();
@@ -448,7 +447,7 @@ public sealed class SecretLoggingTests : IDisposable
         Assert.Equal(costats.Infrastructure.Antigravity.AgyProbeStatus.UnsupportedFormat, (await runner.RunAsync(request, CancellationToken.None)).Status);
 
         Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Warning);
-        AssertNoSecrets(logger.AllText + "\n" + sourceLogger.AllText, email, modelName, "remaining_fraction", "Google AI Plus");
+        AssertNoSecrets(logger.AllText + "\n" + sourceLogger.AllText, email, modelName, "remaining_fraction");
         Assert.DoesNotContain(email, read.ToString(), StringComparison.Ordinal);
     }
 

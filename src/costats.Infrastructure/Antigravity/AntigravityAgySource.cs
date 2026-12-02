@@ -11,8 +11,8 @@ namespace costats.Infrastructure.Antigravity;
 
 /// <summary>
 /// Google Antigravity quota through the official <c>agy</c> CLI. On the first
-/// refresh after the user's minimum interval, the runner starts agy briefly,
-/// reads the quota from its statusline payload and closes it; every other
+/// refresh after the user's minimum interval, the runner asks agy for its
+/// quota with <c>agy -p /usage</c>; every other
 /// refresh returns the last result. Gemini buckets are the main windows, the
 /// shared "Claude &amp; GPT" buckets are scoped rows. No token is read, and the
 /// account is never reported as signed out: agy gives no reliable signal.
@@ -260,6 +260,7 @@ public sealed class AntigravityAgySource : ISignalSource
         AgyProbeStatus.LaunchFailed => "agy could not be started. The next check tries again.",
         AgyProbeStatus.StorageFailed => "The Antigravity check folder could not be used. The next check tries again.",
         AgyProbeStatus.NoQuota => "agy returned no quota. If agy is not signed in, run agy once.",
+        AgyProbeStatus.AgyTooOld => "agy is too old to report quota. Run agy update.",
         AgyProbeStatus.UnsupportedFormat => "Gemini quota not reported",
         _ => "Antigravity check failed"
     };
@@ -267,7 +268,7 @@ public sealed class AntigravityAgySource : ISignalSource
     private ProviderReading SuccessReading(AgyQuotaReading quota, DateTimeOffset capturedAt) =>
         new(
             Usage: quota.ToUsagePulse(ProviderId, capturedAt),
-            Identity: new IdentityCard(ProviderId, Profile.DisplayName, null, null, quota.PlanTier, "agy"),
+            Identity: new IdentityCard(ProviderId, Profile.DisplayName, null, null, null, "agy"),
             StatusSummary: $"Updated {FormatLocalTime(capturedAt)}",
             CapturedAt: capturedAt,
             Confidence: ReadingConfidence.High,
