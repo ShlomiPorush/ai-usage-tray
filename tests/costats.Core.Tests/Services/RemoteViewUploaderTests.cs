@@ -76,7 +76,7 @@ public sealed class RemoteViewUploaderTests
         Assert.Equal("antigravity", snapshot.Primary);
         var account = Assert.Single(snapshot.Accounts, entry => entry.Id == "antigravity");
         Assert.Equal("antigravity", account.Provider);
-        Assert.Equal("Google AI Plus", account.Plan);
+        Assert.True(string.IsNullOrEmpty(account.Plan));
         Assert.Contains(account.Windows, window => window.Label == "Weekly" && window.Scope is null && window.UsedPercent == 100);
         Assert.Contains(account.Windows, window => window.Label == "Weekly" && window.Scope == "Claude & GPT");
         Assert.DoesNotContain(AgyFixtures.Email, json, StringComparison.OrdinalIgnoreCase);
@@ -298,12 +298,12 @@ public sealed class RemoteViewUploaderTests
     private static PulseState StateWithAntigravity()
     {
         var now = DateTimeOffset.UtcNow;
-        var quota = AgyQuotaParser.Parse(AgyFixtures.RealPayloadWithPlaceholderEmail).Reading!;
+        var quota = AgyFixtures.Reading(AgyFixtures.UsageOutputWithPlaceholderEmail);
         var providers = new Dictionary<string, ProviderReading>(State().Providers)
         {
             ["antigravity"] = new ProviderReading(
                 quota.ToUsagePulse("antigravity", now),
-                new IdentityCard("antigravity", "Antigravity", null, null, quota.PlanTier, "agy"),
+                new IdentityCard("antigravity", "Antigravity", null, null, null, "agy"),
                 "Updated 08:00",
                 now,
                 ReadingConfidence.High,

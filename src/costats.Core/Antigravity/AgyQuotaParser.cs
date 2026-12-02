@@ -4,16 +4,13 @@ using costats.Core.Pulse;
 
 namespace costats.Core.Antigravity;
 
-/// <summary>What one statusline payload from the Antigravity CLI (<c>agy</c>) turned out to be.</summary>
+/// <summary>What the output of <c>agy -p /usage --output-format json</c> turned out to be.</summary>
 public enum AgyPayloadKind
 {
-    /// <summary>Not a JSON object, for example a file caught half written. Read it again later.</summary>
-    Invalid,
-
-    /// <summary>A valid payload without quota yet (agy still starting or signing in).</summary>
+    /// <summary>No quota: not a JSON object, an unsuccessful command, or no buckets.</summary>
     NoQuota,
 
-    /// <summary>The payload has quota, but no Gemini bucket this parser understands.</summary>
+    /// <summary>The output has buckets, but no Gemini bucket this parser understands.</summary>
     Unsupported,
 
     /// <summary>At least one Gemini bucket was read.</summary>
@@ -24,13 +21,11 @@ public enum AgyPayloadKind
 public sealed record AgyQuotaBucket(string Family, string Window, long UsedPercent, DateTimeOffset? ResetsAt);
 
 /// <summary>
-/// The quota read from an accepted payload. Gemini buckets are the account's
-/// main windows; the shared "Claude &amp; GPT" buckets are scoped rows only, so
-/// the headline colour reflects Gemini alone. The payload's email is never
-/// carried here.
+/// The quota read from accepted output. Gemini buckets are the account's main
+/// windows; the shared "Claude &amp; GPT" buckets are scoped rows only, so the
+/// headline colour reflects Gemini alone.
 /// </summary>
 public sealed record AgyQuotaReading(
-    string? PlanTier,
     AgyQuotaBucket? GeminiWeekly,
     AgyQuotaBucket? GeminiFiveHour,
     IReadOnlyList<ScopedQuota> OtherQuotas)
@@ -53,18 +48,17 @@ public sealed record AgyQuotaReading(
 
 public sealed record AgyParseResult(AgyPayloadKind Kind, AgyQuotaReading? Reading)
 {
-    public static AgyParseResult Invalid { get; } = new(AgyPayloadKind.Invalid, null);
     public static AgyParseResult NoQuota { get; } = new(AgyPayloadKind.NoQuota, null);
     public static AgyParseResult Unsupported { get; } = new(AgyPayloadKind.Unsupported, null);
 }
 
 /// <summary>
-/// Reads the JSON payload that <c>agy</c> pipes to its statusline command.
-/// Only bucket ids of the form <c>&lt;family&gt;-&lt;window&gt;</c> with a known
-/// family (<c>gemini</c>, <c>3p</c>) and window (<c>weekly</c>, <c>5h</c>) are
-/// used, and only with a finite <c>remaining_fraction</c> in [0, 1]. Anything
-/// else is ignored rather than guessed at; an unknown window is never shown as
-/// a session.
+/// Reads the JSON that <c>agy -p /usage --output-format json</c> prints: the
+/// buckets under <c>command.data.groups[].buckets[]</c>. Only bucket ids of the
+/// form <c>&lt;family&gt;-&lt;window&gt;</c> with a known family (<c>gemini</c>,
+/// <c>3p</c>) and window (<c>weekly</c>, <c>5h</c>) are used, and only with a
+/// finite <c>remaining_fraction</c> in [0, 1]. Anything else is ignored rather
+/// than guessed at; an unknown window is never shown as a session.
 /// </summary>
 public static class AgyQuotaParser
 {
@@ -82,51 +76,44 @@ public static class AgyQuotaParser
     /// <summary>Group of a five-hour scoped row.</summary>
     public const string SessionGroup = "Session";
 
+    public const string SuccessStatus = "SUCCESS";
+
     public static readonly TimeSpan WeeklyWindow = TimeSpan.FromDays(7);
     public static readonly TimeSpan FiveHourWindow = TimeSpan.FromHours(5);
 
     /// <summary>
-    /// How close <c>reset_in_seconds</c> must be to the full window length for a
-    /// full bucket to count as untouched. Such a bucket's <c>reset_time</c> is
-    /// just "now plus the window" and moves on every payload, so it is not shown.
+    /// How close a full bucket's reset must be to a whole window from the time
+    /// of the check for the bucket to count as untouched. Such a bucket's
+    /// <c>reset_time</c> is just "now plus the window" and moves on every
+    /// check, so it is not shown.
     /// </summary>
     public static readonly TimeSpan UntouchedTolerance = TimeSpan.FromSeconds(120);
 
-    private const int MaxPlanLength = 60;
-
-    public static AgyParseResult Parse(string? json)
+    public static AgyParseResult Parse(string? json, DateTimeOffset checkedAt)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
-            return AgyParseResult.Invalid;
+            return AgyParseResult.NoQuota;
         }
 
         try
         {
             using var document = JsonDocument.Parse(json.TrimStart('﻿'));
-            return Parse(document.RootElement);
+            return Parse(document.RootElement, checkedAt);
         }
         catch (JsonException)
         {
-            return AgyParseResult.Invalid;
+            return AgyParseResult.NoQuota;
         }
     }
 
-    private static AgyParseResult Parse(JsonElement root)
+    private static AgyParseResult Parse(JsonElement root, DateTimeOffset checkedAt)
     {
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            return AgyParseResult.Invalid;
-        }
-
-        if (!root.TryGetProperty("quota", out var quota) || quota.ValueKind == JsonValueKind.Null)
+        if (root.ValueKind != JsonValueKind.Object ||
+            (root.TryGetProperty("status", out var status) &&
+             !(status.ValueKind == JsonValueKind.String && status.GetString() == SuccessStatus)))
         {
             return AgyParseResult.NoQuota;
-        }
-
-        if (quota.ValueKind != JsonValueKind.Object)
-        {
-            return AgyParseResult.Unsupported;
         }
 
         AgyQuotaBucket? geminiWeekly = null;
@@ -135,15 +122,14 @@ public static class AgyQuotaParser
         AgyQuotaBucket? otherWeekly = null;
         var bucketCount = 0;
 
-        foreach (var property in quota.EnumerateObject())
+        foreach (var value in Buckets(root))
         {
             bucketCount++;
-            if (!TryReadBucket(property.Name, property.Value, out var bucket))
+            if (!TryReadBucket(value, checkedAt, out var bucket))
             {
                 continue;
             }
 
-            // Each bucket appears once: a repeated id keeps its first value.
             switch (bucket.Family, bucket.Window)
             {
                 case (GeminiFamily, WeeklyWindowId):
@@ -182,9 +168,7 @@ public static class AgyQuotaParser
             scoped.Add(ToScoped(otherWeekly));
         }
 
-        return new AgyParseResult(
-            AgyPayloadKind.Accepted,
-            new AgyQuotaReading(ReadPlan(root), geminiWeekly, geminiFiveHour, scoped));
+        return new AgyParseResult(AgyPayloadKind.Accepted, new AgyQuotaReading(geminiWeekly, geminiFiveHour, scoped));
     }
 
     /// <summary>Label of a bucket: the family name, plus "5-hour" for the five-hour window.</summary>
@@ -192,6 +176,31 @@ public static class AgyQuotaParser
     {
         var name = family == GeminiFamily ? GeminiLabel : ThirdPartyLabel;
         return window == FiveHourWindowId ? name + " 5-hour" : name;
+    }
+
+    private static IEnumerable<JsonElement> Buckets(JsonElement root)
+    {
+        if (!root.TryGetProperty("command", out var command) || command.ValueKind != JsonValueKind.Object ||
+            !command.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
+            !data.TryGetProperty("groups", out var groups) || groups.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        foreach (var group in groups.EnumerateArray())
+        {
+            if (group.ValueKind != JsonValueKind.Object ||
+                !group.TryGetProperty("buckets", out var buckets) ||
+                buckets.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var bucket in buckets.EnumerateArray())
+            {
+                yield return bucket;
+            }
+        }
     }
 
     private static ScopedQuota ToScoped(AgyQuotaBucket bucket) =>
@@ -202,14 +211,17 @@ public static class AgyQuotaParser
             bucket.ResetsAt,
             IsActive: false);
 
-    private static bool TryReadBucket(string id, JsonElement value, out AgyQuotaBucket bucket)
+    private static bool TryReadBucket(JsonElement value, DateTimeOffset checkedAt, out AgyQuotaBucket bucket)
     {
         bucket = null!;
-        if (value.ValueKind != JsonValueKind.Object)
+        if (value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty("id", out var idElement) ||
+            idElement.ValueKind != JsonValueKind.String)
         {
             return false;
         }
 
+        var id = idElement.GetString()!;
         var separator = id.IndexOf('-');
         if (separator <= 0 || separator == id.Length - 1)
         {
@@ -228,7 +240,6 @@ public static class AgyQuotaParser
             return false;
         }
 
-        // remaining_amount alone has no known scale, so it is not used.
         if (!value.TryGetProperty("remaining_fraction", out var fractionElement) ||
             fractionElement.ValueKind != JsonValueKind.Number ||
             !fractionElement.TryGetDouble(out var fraction) ||
@@ -251,40 +262,10 @@ public static class AgyQuotaParser
         }
 
         var windowLength = window == WeeklyWindowId ? WeeklyWindow : FiveHourWindow;
-        DateTimeOffset? resetsAt = IsUntouched(value, fraction, windowLength) ? null : resetTime;
+        var untouched = fraction == 1 && (resetTime - checkedAt - windowLength).Duration() <= UntouchedTolerance;
         var used = (long)Math.Round((1 - fraction) * 100, MidpointRounding.AwayFromZero);
 
-        bucket = new AgyQuotaBucket(family, window, Math.Clamp(used, 0, 100), resetsAt);
+        bucket = new AgyQuotaBucket(family, window, Math.Clamp(used, 0, 100), untouched ? null : resetTime);
         return true;
-    }
-
-    private static bool IsUntouched(JsonElement bucket, double fraction, TimeSpan windowLength)
-    {
-        if (fraction != 1 ||
-            !bucket.TryGetProperty("reset_in_seconds", out var seconds) ||
-            seconds.ValueKind != JsonValueKind.Number ||
-            !seconds.TryGetDouble(out var value) ||
-            !double.IsFinite(value))
-        {
-            return false;
-        }
-
-        return Math.Abs(value - windowLength.TotalSeconds) <= UntouchedTolerance.TotalSeconds;
-    }
-
-    private static string? ReadPlan(JsonElement root)
-    {
-        if (!root.TryGetProperty("plan_tier", out var plan) || plan.ValueKind != JsonValueKind.String)
-        {
-            return null;
-        }
-
-        var text = plan.GetString()?.Trim();
-        if (string.IsNullOrEmpty(text))
-        {
-            return null;
-        }
-
-        return text.Length > MaxPlanLength ? text[..MaxPlanLength] : text;
     }
 }

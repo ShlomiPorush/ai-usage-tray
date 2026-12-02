@@ -6,8 +6,9 @@ using Microsoft.Win32.SafeHandles;
 namespace costats.Infrastructure.Antigravity;
 
 /// <summary>
-/// A process started inside its own Windows job object, hidden, with no
-/// redirected standard streams and an explicit environment block. The process
+/// A process started inside its own Windows job object, hidden, with an
+/// explicit environment block and, when asked, its standard output sent to a
+/// file and its standard input and error to <c>NUL</c>. The process
 /// is in the job from the moment it is created (through
 /// <c>PROC_THREAD_ATTRIBUTE_JOB_LIST</c>), so it and everything it starts can be
 /// stopped together. The job is created with only
@@ -21,7 +22,10 @@ internal sealed class JobObjectProcess : IDisposable
     private const uint CreateNoWindow = 0x08000000;
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint ExtendedStartupInfoPresent = 0x00080000;
+    private const int StartfUseStdHandles = 0x00000100;
+    private const uint HandleFlagInherit = 0x00000001;
     private static readonly IntPtr ProcThreadAttributeJobList = (IntPtr)0x0002000D;
+    private static readonly IntPtr ProcThreadAttributeHandleList = (IntPtr)0x00020002;
     private const int JobObjectBasicAccountingInformation = 1;
     private const int JobObjectBasicProcessIdList = 3;
     private const int JobObjectExtendedLimitInformation = 9;
@@ -46,15 +50,18 @@ internal sealed class JobObjectProcess : IDisposable
     /// <summary>
     /// Starts <paramref name="executable"/> with the full command line
     /// <paramref name="commandLine"/> (which must begin with the quoted
-    /// executable) in <paramref name="workingDirectory"/>. Fails closed: when
-    /// any step fails, the job is closed, which ends anything already in it,
-    /// and a <see cref="Win32Exception"/> is thrown.
+    /// executable) in <paramref name="workingDirectory"/>. With
+    /// <paramref name="standardOutput"/>, the process writes its standard
+    /// output there and inherits that handle and <c>NUL</c> only. Fails closed:
+    /// when any step fails, the job is closed, which ends anything already in
+    /// it, and a <see cref="Win32Exception"/> is thrown.
     /// </summary>
     public static JobObjectProcess Start(
         string executable,
         string commandLine,
         string workingDirectory,
-        IReadOnlyDictionary<string, string> environment)
+        IReadOnlyDictionary<string, string> environment,
+        SafeFileHandle? standardOutput = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(executable);
         ArgumentException.ThrowIfNullOrEmpty(commandLine);
@@ -77,6 +84,8 @@ internal sealed class JobObjectProcess : IDisposable
         var jobArray = IntPtr.Zero;
         var commandBuffer = IntPtr.Zero;
         var environmentBlock = IntPtr.Zero;
+        var handleArray = IntPtr.Zero;
+        SafeFileHandle? nul = null;
         var attributeListInitialized = false;
         var jobAddRef = false;
         try
@@ -88,15 +97,17 @@ internal sealed class JobObjectProcess : IDisposable
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             }
 
+            var redirect = standardOutput is not null;
+            var attributeCount = redirect ? 2 : 1;
             var size = IntPtr.Zero;
-            InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+            InitializeProcThreadAttributeList(IntPtr.Zero, attributeCount, 0, ref size);
             if (size == IntPtr.Zero)
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             }
 
             attributeList = Marshal.AllocHGlobal(size);
-            if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref size))
+            if (!InitializeProcThreadAttributeList(attributeList, attributeCount, 0, ref size))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             }
@@ -114,6 +125,31 @@ internal sealed class JobObjectProcess : IDisposable
             startupInfo.StartupInfo.cb = Marshal.SizeOf<STARTUPINFOEX>();
             startupInfo.lpAttributeList = attributeList;
 
+            if (redirect)
+            {
+                nul = File.OpenHandle("NUL", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+                var output = standardOutput!.DangerousGetHandle();
+                var input = nul.DangerousGetHandle();
+                if (!SetHandleInformation(output, HandleFlagInherit, HandleFlagInherit) ||
+                    !SetHandleInformation(input, HandleFlagInherit, HandleFlagInherit))
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+
+                handleArray = Marshal.AllocHGlobal(2 * IntPtr.Size);
+                Marshal.WriteIntPtr(handleArray, output);
+                Marshal.WriteIntPtr(handleArray, IntPtr.Size, input);
+                if (!UpdateProcThreadAttribute(attributeList, 0, ProcThreadAttributeHandleList, handleArray, (IntPtr)(2 * IntPtr.Size), IntPtr.Zero, IntPtr.Zero))
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+
+                startupInfo.StartupInfo.dwFlags = StartfUseStdHandles;
+                startupInfo.StartupInfo.hStdInput = input;
+                startupInfo.StartupInfo.hStdOutput = output;
+                startupInfo.StartupInfo.hStdError = input;
+            }
+
             // CreateProcessW may write to the command line buffer, so it gets its own copy.
             commandBuffer = Marshal.StringToHGlobalUni(commandLine);
             environmentBlock = Marshal.StringToHGlobalUni(BuildEnvironmentBlock(environment));
@@ -123,7 +159,7 @@ internal sealed class JobObjectProcess : IDisposable
                     commandBuffer,
                     IntPtr.Zero,
                     IntPtr.Zero,
-                    bInheritHandles: false,
+                    bInheritHandles: redirect,
                     CreateNoWindow | CreateUnicodeEnvironment | ExtendedStartupInfoPresent,
                     environmentBlock,
                     workingDirectory,
@@ -139,7 +175,6 @@ internal sealed class JobObjectProcess : IDisposable
         }
         catch
         {
-            // Closing the only job handle ends anything that got into the job.
             if (jobAddRef)
             {
                 job.DangerousRelease();
@@ -180,6 +215,13 @@ internal sealed class JobObjectProcess : IDisposable
             {
                 Marshal.FreeHGlobal(environmentBlock);
             }
+
+            if (handleArray != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(handleArray);
+            }
+
+            nul?.Dispose();
         }
     }
 
@@ -508,4 +550,7 @@ internal sealed class JobObjectProcess : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
 }

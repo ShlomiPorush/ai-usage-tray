@@ -72,11 +72,31 @@ public sealed class AgyProbeRunnerTests : IDisposable
     }
 
     [Fact]
-    public async Task Success_reads_the_payload_ends_the_tree_and_deletes_the_probe_folder()
+    public void Standard_output_goes_to_the_given_file_and_standard_error_nowhere()
     {
-        var fixture = WriteFixture("payload.json", AgyFixtures.RealPayload);
+        var workDirectory = Directory.CreateDirectory(Path.Combine(_basePath, "redirect")).FullName;
+        var outputPath = Path.Combine(workDirectory, "out.txt");
+        using (var output = File.OpenHandle(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        using (var job = JobObjectProcess.Start(
+                   AgyFixtures.CmdExe,
+                   Quote(AgyFixtures.CmdExe) + " /d /c echo hello& echo oops 1>&2",
+                   workDirectory,
+                   AgyProbeRunner.BuildEnvironment(),
+                   output))
+        {
+            Assert.True(job.IsInJob());
+            WaitUntil(() => job.HasExited, "the process never exited");
+        }
+
+        Assert.Equal("hello", File.ReadAllText(outputPath).Trim());
+    }
+
+    [Fact]
+    public async Task Success_reads_the_output_ends_the_tree_and_deletes_the_probe_folder()
+    {
+        var fixture = WriteFixture("usage.json", AgyFixtures.UsageOutput);
         var launch = new LaunchRecorder(waitForChild: true);
-        var runner = Runner(CopyThenWaitCommand(fixture), launch);
+        var runner = Runner(ChildThenPrintCommand(fixture), launch);
 
         var result = await runner.RunAsync(new AgyProbeRequest(Fifteen), CancellationToken.None);
 
@@ -92,52 +112,41 @@ public sealed class AgyProbeRunnerTests : IDisposable
         Assert.Null(stored.State.BackoffUntil);
     }
 
-    [Fact]
-    public async Task The_plan_reported_after_the_quota_is_waited_for()
+    [Theory]
+    [InlineData("1.1.10")]
+    [InlineData("")]
+    public async Task An_agy_too_old_for_usage_is_never_asked_for_quota(string version)
     {
-        var withoutPlan = WriteFixture("early.json", AgyFixtures.RealPayloadWithoutPlan);
-        var withPlan = WriteFixture("payload.json", AgyFixtures.RealPayload);
-        var command = Quote(AgyFixtures.CmdExe) +
-            $" /d /c copy /y {Quote(withoutPlan)} payload.json >nul & ping -n 2 127.0.0.1 >nul & copy /y {Quote(withPlan)} payload.json >nul & ping -n 60 127.0.0.1 >nul";
-        var runner = Runner(command, planGrace: TimeSpan.FromSeconds(10));
+        var fixture = WriteFixture("usage.json", AgyFixtures.UsageOutput);
+        var launch = new LaunchRecorder(waitForChild: false);
+        var runner = Runner(PrintCommand(fixture), launch, version: version);
 
         var result = await runner.RunAsync(new AgyProbeRequest(Fifteen), CancellationToken.None);
 
-        Assert.Equal(AgyProbeStatus.Success, result.Status);
-        Assert.Equal("Google AI Plus", result.Quota!.PlanTier);
+        Assert.Equal(AgyProbeStatus.AgyTooOld, result.Status);
+        Assert.True(result.IsFailure);
+        Assert.Equal(0, launch.Count);
         AssertNoProbeFolders();
     }
 
     [Fact]
-    public async Task Quota_without_a_plan_succeeds_when_the_plan_grace_ends()
+    public async Task A_version_check_that_never_ends_is_stopped_by_the_deadline()
     {
-        var fixture = WriteFixture("payload.json", AgyFixtures.RealPayloadWithoutPlan);
-        var launch = new LaunchRecorder(waitForChild: true);
-        var runner = Runner(CopyThenWaitCommand(fixture), launch, planGrace: TimeSpan.FromMilliseconds(500));
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var launch = new LaunchRecorder(waitForChild: false);
+        var runner = new AgyProbeRunner(null, new AgyProbeRunnerOptions
+        {
+            BasePath = _basePath,
+            ResolveExecutable = () => AgyFixtures.CmdExe,
+            VersionCommandLine = _ => LongRunningCommand(),
+            UsageCommandLine = (_, _) => LongRunningCommand(),
+            Deadline = TimeSpan.FromSeconds(1),
+            OnLaunched = launch.Record
+        });
 
         var result = await runner.RunAsync(new AgyProbeRequest(Fifteen), CancellationToken.None);
 
-        Assert.Equal(AgyProbeStatus.Success, result.Status);
-        Assert.Null(result.Quota!.PlanTier);
-        Assert.Equal(100, result.Quota.GeminiWeekly!.UsedPercent);
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(10), "the grace, not the deadline, ended the wait");
-        AssertAllExited(launch.ProcessIds);
-        AssertNoProbeFolders();
-    }
-
-    [Fact]
-    public async Task A_half_written_payload_is_read_again_on_the_next_poll()
-    {
-        var partial = WriteFixture("partial.json", "{\"quota\":{\"gemini-weekly\":");
-        var full = WriteFixture("payload.json", AgyFixtures.RealPayload);
-        var command = Quote(AgyFixtures.CmdExe) +
-            $" /d /c copy /y {Quote(partial)} payload.json >nul & ping -n 2 127.0.0.1 >nul & copy /y {Quote(full)} payload.json >nul & ping -n 60 127.0.0.1 >nul";
-        var runner = Runner(command);
-
-        var result = await runner.RunAsync(new AgyProbeRequest(Fifteen), CancellationToken.None);
-
-        Assert.Equal(AgyProbeStatus.Success, result.Status);
+        Assert.Equal(AgyProbeStatus.NoQuota, result.Status);
+        Assert.Equal(0, launch.Count);
         AssertNoProbeFolders();
     }
 
@@ -170,8 +179,8 @@ public sealed class AgyProbeRunnerTests : IDisposable
     [Fact]
     public async Task Quota_without_gemini_is_unsupported_format()
     {
-        var fixture = WriteFixture("payload.json", AgyFixtures.ThirdPartyOnlyPayload);
-        var runner = Runner(CopyThenWaitCommand(fixture), deadline: TimeSpan.FromSeconds(2));
+        var fixture = WriteFixture("usage.json", AgyFixtures.ThirdPartyOnlyOutput);
+        var runner = Runner(PrintCommand(fixture));
 
         var result = await runner.RunAsync(new AgyProbeRequest(Fifteen), CancellationToken.None);
 
@@ -230,9 +239,9 @@ public sealed class AgyProbeRunnerTests : IDisposable
         {
             BasePath = _basePath,
             ResolveExecutable = () => AgyFixtures.CmdExe,
-            CommandLine = (_, _) => LongRunningCommand(),
+            VersionCommandLine = _ => VersionCommand(SupportedVersion),
+            UsageCommandLine = (_, _) => LongRunningCommand(),
             Deadline = TimeSpan.FromSeconds(30),
-            PlanGrace = TimeSpan.Zero,
             Time = time,
             Uptime = uptime,
             OnLaunched = launch.Record
@@ -265,7 +274,6 @@ public sealed class AgyProbeRunnerTests : IDisposable
 
         Assert.Equal(AgyProbeStatus.Waiting, waiting.Status);
         Assert.Equal(100, waiting.Quota!.GeminiWeekly!.UsedPercent);
-        Assert.Equal("Google AI Plus", waiting.Quota.PlanTier);
         Assert.Equal(first.CompletedAt, waiting.CompletedAt);
     }
 
@@ -297,9 +305,9 @@ public sealed class AgyProbeRunnerTests : IDisposable
         {
             BasePath = _basePath,
             ResolveExecutable = () => AgyFixtures.CmdExe,
-            CommandLine = (_, _) => Quote(AgyFixtures.CmdExe) + " /d /c exit 3",
+            VersionCommandLine = _ => VersionCommand(SupportedVersion),
+            UsageCommandLine = (_, _) => Quote(AgyFixtures.CmdExe) + " /d /c exit 3",
             Deadline = TimeSpan.FromSeconds(10),
-            PlanGrace = TimeSpan.Zero,
             Time = time,
             Uptime = uptime
         });
@@ -318,8 +326,6 @@ public sealed class AgyProbeRunnerTests : IDisposable
         var (runner, time, _) = TimedRunner();
         Assert.Equal(AgyProbeStatus.Success, (await runner.RunAsync(new AgyProbeRequest(Fifteen), CancellationToken.None)).Status);
 
-        // Past the Gemini weekly reset in the payload (2026-11-04 12:58Z), and
-        // more than a day after the untouched Claude & GPT bucket was read.
         time.Now = new DateTimeOffset(2026, 11, 4, 13, 0, 0, TimeSpan.Zero);
         File.WriteAllText(
             Path.Combine(ProbeDirectory, AgyProbeRunner.ScheduleFileName),
@@ -335,15 +341,15 @@ public sealed class AgyProbeRunnerTests : IDisposable
         ManualTimeProvider? time = null,
         FakeUptime? uptime = null)
     {
-        time ??= new ManualTimeProvider(new DateTimeOffset(2026, 10, 30, 8, 0, 0, TimeSpan.Zero));
+        time ??= new ManualTimeProvider(AgyFixtures.CheckedAt);
         uptime ??= new FakeUptime(50_000_000) { BootId = 7 };
-        var fixture = WriteFixture("payload.json", AgyFixtures.RealPayload);
+        var fixture = WriteFixture("usage.json", AgyFixtures.UsageOutput);
         var runner = new AgyProbeRunner(null, new AgyProbeRunnerOptions
         {
             BasePath = _basePath,
             ResolveExecutable = () => AgyFixtures.CmdExe,
-            CommandLine = (_, _) => CopyThenWaitCommand(fixture),
-            PlanGrace = TimeSpan.Zero,
+            VersionCommandLine = _ => VersionCommand(SupportedVersion),
+            UsageCommandLine = (_, _) => PrintCommand(fixture),
             Time = time,
             Uptime = uptime
         });
@@ -361,13 +367,13 @@ public sealed class AgyProbeRunnerTests : IDisposable
             Path.Combine(ProbeDirectory, AgyProbeRunner.ScheduleFileName),
             AgyProbeSchedule.Serialize(new AgyProbeScheduleState(
                 start.AddHours(-2), uptime.Value - 7_200_000, InProgress: false, start.AddMinutes(-5), ConsecutiveFailures: 4, BootId: 7)));
-        var fixture = WriteFixture("payload.json", AgyFixtures.RealPayload);
+        var fixture = WriteFixture("usage.json", AgyFixtures.UsageOutput);
         var runner = new AgyProbeRunner(null, new AgyProbeRunnerOptions
         {
             BasePath = _basePath,
             ResolveExecutable = () => AgyFixtures.CmdExe,
-            CommandLine = (_, _) => CopyThenWaitCommand(fixture),
-            PlanGrace = TimeSpan.Zero,
+            VersionCommandLine = _ => VersionCommand(SupportedVersion),
+            UsageCommandLine = (_, _) => PrintCommand(fixture),
             Time = time,
             Uptime = uptime
         });
@@ -422,7 +428,8 @@ public sealed class AgyProbeRunnerTests : IDisposable
             {
                 BasePath = _basePath,
                 ResolveExecutable = () => AgyFixtures.CmdExe,
-                CommandLine = (_, _) => LongRunningCommand(),
+                VersionCommandLine = _ => VersionCommand(SupportedVersion),
+                UsageCommandLine = (_, _) => LongRunningCommand(),
                 Deadline = TimeSpan.FromSeconds(1.5),
                 OnLaunched = _ => Interlocked.Increment(ref launches)
             }),
@@ -477,7 +484,7 @@ public sealed class AgyProbeRunnerTests : IDisposable
     public async Task The_first_run_sweeps_leftover_probe_folders_and_nothing_else()
     {
         var leftover = Directory.CreateDirectory(Path.Combine(ProbeDirectory, "0123456789abcdef0123456789abcdef")).FullName;
-        File.WriteAllText(Path.Combine(leftover, AgyProbeRunner.PayloadFileName), AgyFixtures.RealPayloadWithPlaceholderEmail);
+        File.WriteAllText(Path.Combine(leftover, "payload.json"), AgyFixtures.UsageOutputWithPlaceholderEmail);
         Directory.CreateDirectory(Path.Combine(ProbeDirectory, "empty-leftover"));
         var unrelated = Path.Combine(ProbeDirectory, "keep.txt");
         File.WriteAllText(unrelated, "not ours to delete");
@@ -499,32 +506,30 @@ public sealed class AgyProbeRunnerTests : IDisposable
     }
 
     [Fact]
-    public void A_payload_that_grows_past_the_limit_while_it_is_read_is_invalid()
+    public void Output_that_grows_past_the_limit_while_it_is_read_is_none()
     {
-        // agy may still be appending: the length seen when the file is opened
-        // is small, the bytes that follow are not.
         var bytes = System.Text.Encoding.UTF8.GetBytes(
-            AgyFixtures.RealPayload + new string(' ', AgyProbeRunner.MaxPayloadBytes + 10));
+            AgyFixtures.UsageOutput + new string(' ', AgyProbeRunner.MaxPayloadBytes + 10));
         using var stream = new GrowingStream(bytes, reportedLength: 100);
 
-        Assert.Equal(AgyPayloadKind.Invalid, AgyProbeRunner.ReadPayload(stream).Kind);
+        Assert.Null(AgyProbeRunner.ReadOutput(stream));
     }
 
     [Fact]
-    public void A_payload_file_larger_than_the_limit_is_invalid()
+    public void An_output_file_larger_than_the_limit_is_none()
     {
-        var path = WriteFixture("huge.json", AgyFixtures.RealPayload + new string(' ', AgyProbeRunner.MaxPayloadBytes + 10));
+        var path = WriteFixture("huge.json", AgyFixtures.UsageOutput + new string(' ', AgyProbeRunner.MaxPayloadBytes + 10));
         using var stream = File.OpenRead(path);
 
-        Assert.Equal(AgyPayloadKind.Invalid, AgyProbeRunner.ReadPayload(stream).Kind);
+        Assert.Null(AgyProbeRunner.ReadOutput(stream));
     }
 
     [Fact]
-    public void A_payload_within_the_limit_is_read()
+    public void Output_within_the_limit_is_read()
     {
-        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(AgyFixtures.RealPayload));
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(AgyFixtures.UsageOutput));
 
-        Assert.Equal(AgyPayloadKind.Accepted, AgyProbeRunner.ReadPayload(stream).Kind);
+        Assert.Equal(AgyFixtures.UsageOutput, AgyProbeRunner.ReadOutput(stream));
     }
 
     /// <summary>A stream that reports a smaller length than it delivers, like a file still being written.</summary>
@@ -534,17 +539,18 @@ public sealed class AgyProbeRunnerTests : IDisposable
     }
 
     [Fact]
-    public void The_agy_command_line_passes_the_inline_settings_and_the_log_inside_the_probe_folder()
+    public void The_agy_command_lines_ask_for_the_version_and_for_usage_as_json_with_the_log_inside_the_probe_folder()
     {
-        var commandLine = AgyProbeRunner.BuildAgyCommandLine(
-            @"C:\Users\Some One\AppData\Local\agy\bin\agy.exe",
-            @"C:\Users\Some One\AppData\Local\AIUsageTray\antigravity-probe\abc");
+        const string executable = @"C:\Users\Some One\AppData\Local\agy\bin\agy.exe";
 
         Assert.Equal(
-            "\"C:\\Users\\Some One\\AppData\\Local\\agy\\bin\\agy.exe\" --settings " +
-            "\"{\\\"statusLine\\\":{\\\"type\\\":\\\"command\\\",\\\"command\\\":\\\"more > payload.json\\\"}}\" " +
+            "\"C:\\Users\\Some One\\AppData\\Local\\agy\\bin\\agy.exe\" --version",
+            AgyProbeRunner.BuildVersionCommandLine(executable));
+        Assert.Equal(
+            "\"C:\\Users\\Some One\\AppData\\Local\\agy\\bin\\agy.exe\" -p /usage --output-format json " +
+            "--settings \"{\\\"disableSlashCommands\\\":false}\" " +
             "--log-file \"C:\\Users\\Some One\\AppData\\Local\\AIUsageTray\\antigravity-probe\\abc\\agy.log\"",
-            commandLine);
+            AgyProbeRunner.BuildUsageCommandLine(executable, @"C:\Users\Some One\AppData\Local\AIUsageTray\antigravity-probe\abc"));
     }
 
     [Theory]
@@ -577,26 +583,34 @@ public sealed class AgyProbeRunnerTests : IDisposable
         Assert.Equal("A=1\0b=2\0\0", block);
     }
 
+    private const string SupportedVersion = "1.5.22";
+
     private AgyProbeRunner Runner(
-        string commandLine,
+        string usageCommandLine,
         LaunchRecorder? launch = null,
         TimeSpan? deadline = null,
-        TimeSpan? planGrace = null) =>
+        string version = SupportedVersion) =>
         new(null, new AgyProbeRunnerOptions
         {
             BasePath = _basePath,
             ResolveExecutable = () => AgyFixtures.CmdExe,
-            CommandLine = (_, _) => commandLine,
+            VersionCommandLine = _ => VersionCommand(version),
+            UsageCommandLine = (_, _) => usageCommandLine,
             Deadline = deadline ?? TimeSpan.FromSeconds(15),
-            PlanGrace = planGrace ?? TimeSpan.Zero,
             OnLaunched = launch is null ? null : launch.Record
         });
+
+    private static string VersionCommand(string version) =>
+        Quote(AgyFixtures.CmdExe) + (version.Length == 0 ? " /d /c exit 0" : " /d /c echo " + version);
 
     private static string LongRunningCommand() =>
         Quote(AgyFixtures.CmdExe) + " /d /c ping -n 60 127.0.0.1 >nul";
 
-    private static string CopyThenWaitCommand(string fixture) =>
-        Quote(AgyFixtures.CmdExe) + $" /d /c copy /y {Quote(fixture)} payload.json >nul & ping -n 60 127.0.0.1 >nul";
+    private static string PrintCommand(string fixture) =>
+        Quote(AgyFixtures.CmdExe) + $" /d /c type {Quote(fixture)}";
+
+    private static string ChildThenPrintCommand(string fixture) =>
+        Quote(AgyFixtures.CmdExe) + $" /d /c start /b ping -n 60 127.0.0.1 >nul & ping -n 2 127.0.0.1 >nul & type {Quote(fixture)}";
 
     private static string Quote(string path) => "\"" + path + "\"";
 

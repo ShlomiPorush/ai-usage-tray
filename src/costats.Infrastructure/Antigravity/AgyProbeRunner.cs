@@ -7,6 +7,7 @@ using costats.Application.Storage;
 using costats.Core.Antigravity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Win32.SafeHandles;
 
 namespace costats.Infrastructure.Antigravity;
 
@@ -26,8 +27,11 @@ public enum AgyProbeStatus
     LaunchFailed,
     StorageFailed,
 
-    /// <summary>The deadline passed, or agy exited, without a payload that had quota.</summary>
+    /// <summary>agy printed no quota, or did not finish before the deadline.</summary>
     NoQuota,
+
+    /// <summary>agy is older than <see cref="AgyVersion.MinimumForUsage"/>, or did not report its version.</summary>
+    AgyTooOld,
 
     /// <summary>agy reported quota, but no Gemini bucket this app understands.</summary>
     UnsupportedFormat,
@@ -55,6 +59,7 @@ public sealed record AgyProbeResult(
         or AgyProbeStatus.LaunchFailed
         or AgyProbeStatus.StorageFailed
         or AgyProbeStatus.NoQuota
+        or AgyProbeStatus.AgyTooOld
         or AgyProbeStatus.UnsupportedFormat;
 }
 
@@ -125,32 +130,30 @@ internal sealed record AgyProbeRunnerOptions
 
     public Func<string?> ResolveExecutable { get; init; } = AgyExecutableResolver.Resolve;
 
-    /// <summary>Builds the full command line from the executable and the probe folder.</summary>
-    public Func<string, string, string> CommandLine { get; init; } = AgyProbeRunner.BuildAgyCommandLine;
+    public Func<string, string> VersionCommandLine { get; init; } = AgyProbeRunner.BuildVersionCommandLine;
+
+    /// <summary>Builds the quota command line from the executable and the probe folder.</summary>
+    public Func<string, string, string> UsageCommandLine { get; init; } = AgyProbeRunner.BuildUsageCommandLine;
 
     public Func<IReadOnlyDictionary<string, string>> Environment { get; init; } = AgyProbeRunner.BuildEnvironment;
 
+    /// <summary>The time both agy runs of one check may take together.</summary>
     public TimeSpan Deadline { get; init; } = AgyProbeRunner.DefaultDeadline;
-
-    public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(200);
-
-    /// <summary>How long to keep agy running after the quota arrived, waiting for the plan name.</summary>
-    public TimeSpan PlanGrace { get; init; } = TimeSpan.FromSeconds(3);
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
     public IUptimeClock Uptime { get; init; } = SystemUptimeClock.Instance;
 
-    /// <summary>Test hook, called right after the process was created in its job.</summary>
+    /// <summary>Test hook, called right after the quota process was created in its job.</summary>
     public Action<JobObjectProcess>? OnLaunched { get; init; }
 }
 
 /// <summary>
-/// Starts the Antigravity CLI briefly in a hidden console, captures the first
-/// statusline payload that carries quota, and ends agy and everything it
-/// started. agy's own settings file is never touched: the statusline command
-/// is passed inline with <c>--settings</c> and writes <c>payload.json</c> into a
-/// fresh per-attempt folder, which is deleted afterwards. No token is read.
+/// Asks the Antigravity CLI for the quota: <c>agy --version</c> first, then
+/// <c>agy -p /usage --output-format json</c>, each hidden, in a job object that
+/// ends agy and everything it started, with its output written to a fresh
+/// per-attempt folder that is deleted afterwards. No token is read, and agy's
+/// own settings are never touched.
 ///
 /// One check at a time per user: a lock file under the data folder is held for
 /// the whole attempt, including its clean-up, and the shared schedule file is
@@ -164,19 +167,19 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
     public const string ScheduleTempFileName = "schedule.json.tmp";
     public const string LastQuotaFileName = "last-quota.json";
     public const string LastQuotaTempFileName = "last-quota.json.tmp";
-    public const string PayloadFileName = "payload.json";
+    public const string VersionFileName = "version.txt";
+    public const string UsageFileName = "usage.json";
     public const string LogFileName = "agy.log";
+    public const string UsageSettings = "{\"disableSlashCommands\":false}";
 
-    /// <summary>Inline settings: the statusline pipes each payload into payload.json in agy's working folder.</summary>
-    public const string InlineSettings = "{\"statusLine\":{\"type\":\"command\",\"command\":\"more > payload.json\"}}";
-
-    public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(20);
 
     private const int ErrorSharingViolation = unchecked((int)0x80070020);
     private const int ErrorLockViolation = unchecked((int)0x80070021);
     internal const int MaxPayloadBytes = 256 * 1024;
 
     private static readonly TimeSpan TerminateWait = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly ILogger _logger;
     private readonly AgyProbeRunnerOptions _options;
@@ -360,41 +363,51 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
                 return (AgyProbeStatus.StorageFailed, null, DescribeStorageError("creating the probe folder", ex));
             }
 
-            JobObjectProcess? job = null;
-            try
-            {
-                try
-                {
-                    job = JobObjectProcess.Start(
-                        executable,
-                        _options.CommandLine(executable, probeDirectory),
-                        probeDirectory,
-                        _options.Environment());
-                }
-                catch (Exception ex)
-                {
-                    var code = ex is Win32Exception win32 ? win32.NativeErrorCode.ToString(CultureInfo.InvariantCulture) : ex.GetType().Name;
-                    return (AgyProbeStatus.LaunchFailed, null, "error " + code);
-                }
+            using var deadline = new CancellationTokenSource(_options.Deadline);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
 
-                _options.OnLaunched?.Invoke(job);
-                return await WaitForQuotaAsync(job, Path.Combine(probeDirectory, PayloadFileName), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
+            var versionPath = Path.Combine(probeDirectory, VersionFileName);
+            var versionRun = await RunToFileAsync(
+                    executable,
+                    _options.VersionCommandLine(executable),
+                    probeDirectory,
+                    versionPath,
+                    onLaunched: null,
+                    cancellationToken,
+                    linked.Token)
+                .ConfigureAwait(false);
+            if (versionRun is { } versionFailure)
             {
-                if (job is not null)
-                {
-                    try
-                    {
-                        job.Terminate(TerminateWait);
-                    }
-                    finally
-                    {
-                        job.Dispose();
-                    }
-                }
+                return (versionFailure.Status, null, versionFailure.Detail);
             }
+
+            if (!AgyVersion.SupportsUsage(ReadOutputText(versionPath)))
+            {
+                return (AgyProbeStatus.AgyTooOld, null, null);
+            }
+
+            var usagePath = Path.Combine(probeDirectory, UsageFileName);
+            var usageRun = await RunToFileAsync(
+                    executable,
+                    _options.UsageCommandLine(executable, probeDirectory),
+                    probeDirectory,
+                    usagePath,
+                    _options.OnLaunched,
+                    cancellationToken,
+                    linked.Token)
+                .ConfigureAwait(false);
+            if (usageRun is { } usageFailure)
+            {
+                return (usageFailure.Status, null, usageFailure.Detail);
+            }
+
+            var parsed = AgyQuotaParser.Parse(ReadOutputText(usagePath), _options.Time.GetUtcNow());
+            return parsed.Kind switch
+            {
+                AgyPayloadKind.Accepted => (AgyProbeStatus.Success, parsed.Reading, null),
+                AgyPayloadKind.Unsupported => (AgyProbeStatus.UnsupportedFormat, null, null),
+                _ => (AgyProbeStatus.NoQuota, null, "agy exited")
+            };
         }
         finally
         {
@@ -402,78 +415,89 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
         }
     }
 
-    private async Task<(AgyProbeStatus Status, AgyQuotaReading? Quota, string? Detail)> WaitForQuotaAsync(
-        JobObjectProcess job,
-        string payloadPath,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs one agy command with its standard output in <paramref name="outputPath"/>
+    /// and waits for it to exit. Null when it exited; otherwise the failure.
+    /// Ends the whole process tree either way.
+    /// </summary>
+    private async Task<(AgyProbeStatus Status, string? Detail)?> RunToFileAsync(
+        string executable,
+        string commandLine,
+        string workingDirectory,
+        string outputPath,
+        Action<JobObjectProcess>? onLaunched,
+        CancellationToken cancellationToken,
+        CancellationToken linkedToken)
     {
-        using var deadline = new CancellationTokenSource(_options.Deadline);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        var sawUnsupported = false;
-        var exited = false;
-        AgyQuotaReading? accepted = null;
-        var planGraceEnds = DateTimeOffset.MaxValue;
-
-        while (!linked.IsCancellationRequested)
+        JobObjectProcess? job = null;
+        try
         {
-            // Checked before reading, so a payload written just before exit is still seen.
-            exited = job.HasExited;
-            var parsed = TryReadPayload(payloadPath);
-            if (parsed?.Kind == AgyPayloadKind.Accepted && parsed.Reading is { } reading)
-            {
-                // agy reports the plan a moment after the quota; wait briefly for it.
-                if (!string.IsNullOrWhiteSpace(reading.PlanTier))
-                {
-                    return (AgyProbeStatus.Success, reading, null);
-                }
-
-                if (accepted is null)
-                {
-                    planGraceEnds = _options.Time.GetUtcNow() + _options.PlanGrace;
-                }
-
-                accepted = reading;
-            }
-
-            if (accepted is not null && (exited || _options.Time.GetUtcNow() >= planGraceEnds))
-            {
-                return (AgyProbeStatus.Success, accepted, null);
-            }
-
-            sawUnsupported |= parsed?.Kind == AgyPayloadKind.Unsupported;
-            if (exited)
-            {
-                break;
-            }
-
+            SafeFileHandle output;
             try
             {
-                await Task.Delay(_options.PollInterval, linked.Token).ConfigureAwait(false);
+                output = File.OpenHandle(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex)
             {
-                break;
+                return (AgyProbeStatus.StorageFailed, DescribeStorageError("creating the output file", ex));
+            }
+
+            using (output)
+            {
+                if (linkedToken.IsCancellationRequested)
+                {
+                    return Stopped(cancellationToken);
+                }
+
+                try
+                {
+                    job = JobObjectProcess.Start(executable, commandLine, workingDirectory, _options.Environment(), output);
+                }
+                catch (Exception ex)
+                {
+                    var code = ex is Win32Exception win32 ? win32.NativeErrorCode.ToString(CultureInfo.InvariantCulture) : ex.GetType().Name;
+                    return (AgyProbeStatus.LaunchFailed, "error " + code);
+                }
+            }
+
+            onLaunched?.Invoke(job);
+            while (!job.HasExited)
+            {
+                try
+                {
+                    await Task.Delay(PollInterval, linkedToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return Stopped(cancellationToken);
+                }
+            }
+
+            return cancellationToken.IsCancellationRequested ? (AgyProbeStatus.Cancelled, null) : null;
+        }
+        finally
+        {
+            if (job is not null)
+            {
+                try
+                {
+                    job.Terminate(TerminateWait);
+                }
+                finally
+                {
+                    job.Dispose();
+                }
             }
         }
-
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return (AgyProbeStatus.Cancelled, null, null);
-        }
-
-        if (accepted is not null)
-        {
-            return (AgyProbeStatus.Success, accepted, null);
-        }
-
-        var reason = exited ? "agy exited" : "deadline passed";
-        return sawUnsupported
-            ? (AgyProbeStatus.UnsupportedFormat, null, reason)
-            : (AgyProbeStatus.NoQuota, null, reason);
     }
 
-    /// <summary>Null while there is nothing to read yet; never logs or keeps the text.</summary>
-    private static AgyParseResult? TryReadPayload(string path)
+    private static (AgyProbeStatus Status, string? Detail) Stopped(CancellationToken cancellationToken) =>
+        cancellationToken.IsCancellationRequested
+            ? (AgyProbeStatus.Cancelled, null)
+            : (AgyProbeStatus.NoQuota, "deadline passed");
+
+    /// <summary>Null when the output cannot be read; never logs or keeps the text.</summary>
+    private static string? ReadOutputText(string path)
     {
         try
         {
@@ -482,11 +506,10 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
                 FileMode.Open,
                 FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete);
-            return ReadPayload(stream);
+            return ReadOutput(stream);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Not written yet, or being rewritten right now: try again on the next poll.
             return null;
         }
     }
@@ -494,9 +517,10 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
     /// <summary>
     /// Reads at most <see cref="MaxPayloadBytes"/> bytes. The limit is enforced
     /// on the bytes actually read, not on the length seen when the file was
-    /// opened, because agy may still be appending; a larger payload is invalid.
+    /// opened, because a process left running may still be appending; larger
+    /// output is read as none.
     /// </summary>
-    internal static AgyParseResult ReadPayload(Stream stream)
+    internal static string? ReadOutput(Stream stream)
     {
         const int limit = MaxPayloadBytes + 1;
         var buffer = ArrayPool<byte>.Shared.Rent(limit);
@@ -514,9 +538,7 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
                 total += read;
             }
 
-            return total > MaxPayloadBytes
-                ? AgyParseResult.Invalid
-                : AgyQuotaParser.Parse(Encoding.UTF8.GetString(buffer, 0, total));
+            return total > MaxPayloadBytes ? null : Encoding.UTF8.GetString(buffer, 0, total);
         }
         finally
         {
@@ -617,7 +639,8 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
 
     /// <summary>
     /// Deletes every subfolder of the probe folder: attempt folders left by a
-    /// crash or a failed delete hold a payload with the account email. Files
+    /// crash or a failed delete, including those of older versions, whose
+    /// statusline payload held the account email. Files
     /// (the lock, the schedule) are left alone, and a link is removed without
     /// following it.
     /// </summary>
@@ -735,6 +758,7 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
         AgyProbeStatus.LaunchFailed => "launch-failed",
         AgyProbeStatus.StorageFailed => "storage-failed",
         AgyProbeStatus.NoQuota => "no-quota",
+        AgyProbeStatus.AgyTooOld => "agy-too-old",
         AgyProbeStatus.UnsupportedFormat => "unsupported-format",
         _ => "cancelled"
     };
@@ -755,15 +779,20 @@ public sealed class AgyProbeRunner : IAgyProbeRunner
         _ => "not usable"
     };
 
+    public static string BuildVersionCommandLine(string executable) =>
+        JobObjectProcess.BuildCommandLine(executable, ["--version"]);
+
     /// <summary>
-    /// <c>"agy.exe" --settings "{...}" --log-file "&lt;probe&gt;\agy.log"</c>. The log
-    /// option keeps agy's per-run log out of the user's own agy folder; the log
-    /// is deleted with the probe folder and never read.
+    /// <c>"agy.exe" -p /usage --output-format json --settings "{...}" --log-file "&lt;probe&gt;\agy.log"</c>.
+    /// The inline settings, for this run only, keep a user's
+    /// <c>disableSlashCommands</c> from sending <c>/usage</c> to the model. The
+    /// log option keeps agy's per-run log out of the user's own agy folder;
+    /// the log is deleted with the probe folder and never read.
     /// </summary>
-    public static string BuildAgyCommandLine(string executable, string probeDirectory) =>
+    public static string BuildUsageCommandLine(string executable, string probeDirectory) =>
         JobObjectProcess.BuildCommandLine(
             executable,
-            ["--settings", InlineSettings, "--log-file", Path.Combine(probeDirectory, LogFileName)]);
+            ["-p", "/usage", "--output-format", "json", "--settings", UsageSettings, "--log-file", Path.Combine(probeDirectory, LogFileName)]);
 
     /// <summary>
     /// The current environment plus <c>AGY_CLI_DISABLE_AUTO_UPDATE=true</c>. An

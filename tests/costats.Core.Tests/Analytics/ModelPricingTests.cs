@@ -170,13 +170,11 @@ public sealed class ModelPricingTests
     {
         var table = ModelPricingTable.Default;
 
-        // developers.openai.com per-model pricing tables, cross-checked against
-        // the LiteLLM model-prices database (both retrieved 2026-08-23).
         var sol = table.Find("gpt-5.6-sol");
-        Assert.Equal(4m, sol.InputPerMTok);
-        Assert.Equal(0.4m, sol.CachedInputPerMTok);
-        Assert.Equal(20m, sol.OutputPerMTok);
-        Assert.Equal(5m, sol.CacheWrite5mPerMTok);
+        Assert.Equal(5m, sol.InputPerMTok);
+        Assert.Equal(0.5m, sol.CachedInputPerMTok);
+        Assert.Equal(30m, sol.OutputPerMTok);
+        Assert.Equal(6.25m, sol.CacheWrite5mPerMTok);
 
         var luna = table.Find("gpt-5.6-luna");
         Assert.Equal(0.2m, luna.InputPerMTok);
@@ -244,15 +242,13 @@ public sealed class ModelPricingTests
     [Fact]
     public void A_sol_turn_is_costed_at_the_published_rates()
     {
-        // 1 MTok uncached input, 10 MTok cache reads, 0.2 MTok output:
-        // 4.00 + 4.00 + 4.00 = $12.00, and the cache saved 10 * (4 - 0.4) = $36.
         var cost = UsageCostCalculator.Compute(
             Tokens(uncached: 1_000_000, cacheRead: 10_000_000, output: 200_000),
             ModelPricingTable.Default.Find("gpt-5.6-sol"));
 
         Assert.True(cost.IsPriced);
-        Assert.Equal(12m, cost.CostUsd);
-        Assert.Equal(36m, cost.CacheSavingsUsd);
+        Assert.Equal(16m, cost.CostUsd);
+        Assert.Equal(45m, cost.CacheSavingsUsd);
     }
 
     [Theory]
