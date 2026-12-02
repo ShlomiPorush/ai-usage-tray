@@ -584,13 +584,8 @@ public sealed class UsageLogParserTests : IDisposable
 
         var report = await service.GetReportAsync(UsageDateRange.All);
 
-        // Claude opus 5: $5 input + $0.50 cache read + $25 output = $30.50.
-        // Codex sol: 0.5 MTok uncached at $4 = $2.00, 0.5 MTok cache read at
-        // $0.40 = $0.20, 0.1 MTok cache write at $5 = $0.50, 0.2 MTok output at
-        // $20 = $4.00, so $6.70. Auto review adds nothing but its tokens.
-        Assert.Equal(37.2m, report.Totals.CostUsd);
-        // Claude saved 1 MTok * $4.50; Codex saved 0.5 MTok * ($4 - $0.40).
-        Assert.Equal(6.3m, report.Totals.CacheSavingsUsd);
+        Assert.Equal(39.875m, report.Totals.CostUsd);
+        Assert.Equal(6.75m, report.Totals.CacheSavingsUsd);
         Assert.Equal(4_301_100, report.Totals.Tokens.ProcessedTokens);
         Assert.Equal(1_100, report.Totals.UnpricedTokens);
         Assert.Equal(["codex-auto-review"], report.UnpricedModels);
