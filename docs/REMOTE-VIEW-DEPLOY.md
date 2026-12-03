@@ -28,33 +28,26 @@ The server versions are not git tags. `vX.Y.Z` tags in this repository are deskt
 
 ## Rollout labels
 
-Each image carries two labels. A rollout tool compares them between the running image and the new
-one, and refuses the rollout when they do not allow it.
+Each image carries one rollout label. A rollout tool compares it with the running release, and
+refuses the rollout when it does not allow it.
 
 | Label | Value |
 |---|---|
-| `ai-usage-tray.compose-sha256` | The sha256 of the committed `remote/server/docker-compose.yml`. |
 | `ai-usage-tray.rollout-from` | `remote/server/ROLLOUT_FROM`: the oldest running release this image may run beside. |
 
-`remote/server/rollout-labels.sh` computes both values. The Container workflow puts them on the
-published image, and CI checks them on every pull request.
-
-Any change to `remote/server/docker-compose.yml`, even a comment, changes `compose-sha256`, so the
-next release is updated by hand.
+`remote/server/rollout-labels.sh` computes the value. The Container workflow puts it on the
+published image, and CI checks it on every pull request.
 
 ### 1.11.1: a new Compose file
 
 1.11.1 changes nothing in the server. It ships the new `remote/server/docker-compose.yml`, which
-replaces the example `remote/server/compose.yaml` and is now the host's file as it is. Its
-`compose-sha256` differs from 1.11.0, so 1.11.1 is updated by hand: switch the host to the new file
-as described in [The host's Compose file and `.env`](#the-hosts-compose-file-and-env). Later
-releases roll out beside 1.11.1 until the Compose file changes again.
+replaces the example `remote/server/compose.yaml` and is now the host's file as it is. Switch the
+host to the new file as described in [The host's Compose file and `.env`](#the-hosts-compose-file-and-env).
 
 ### When `rollout-from` moves
 
 1.11.0 is the first release that can run beside another one, so `ROLLOUT_FROM` is 1.11.0. Update to
-1.11.0 by hand, with the update with downtime below. Later releases with the same Compose file roll
-out beside it.
+1.11.0 by hand, with the update with downtime below. Later releases roll out beside it.
 
 `ROLLOUT_FROM` stays where it is unless a release cannot run beside the releases before it. Then it
 moves to that release's `VERSION`, and that release is updated by hand:

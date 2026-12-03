@@ -132,13 +132,7 @@ jobs:
       - name: Verify rollout labels
         run: |
           set -euo pipefail
-          for key in ai-usage-tray.compose-sha256 ai-usage-tray.rollout-from; do
-            expected="$(grep "^$key=" "${RUNNER_TEMP:?}/rollout-labels.txt" | cut -d = -f 2-)"
-            actual="$(docker image inspect --format "{{ index .Config.Labels \"$key\" }}" ai-usage-tray-remote-view:ci)"
-            test -n "$expected"
-            test "$actual" = "$expected"
-          done
-          test "$(grep -c . "$RUNNER_TEMP/rollout-labels.txt")" = 2
+          test "$(< "${RUNNER_TEMP:?}/rollout-labels.txt")" = "ai-usage-tray.rollout-from=$(< remote/server/ROLLOUT_FROM)"
           test "$(docker image inspect --format '{{ index .Config.Labels "ai-usage-tray.rollout-from" }}' ai-usage-tray-remote-view:ci)" = "$(< remote/server/ROLLOUT_FROM)"
 
       - name: Verify health check and drain hook
