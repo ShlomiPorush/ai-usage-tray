@@ -134,7 +134,9 @@ Self-hosting is optional: pull the published SQLite-backed container from GitHub
 - **Copilot**: unofficial GitHub endpoint; token stored in Windows Credential Manager.
 - **Google Antigravity**: the official `agy` CLI, asked for its quota with `agy -p /usage` at most once per the interval you choose. No token is read and the `agy` settings are not changed. When remote view is on, Antigravity is published like the other accounts: quota only, never an email. Details in [docs/ANTIGRAVITY.md](docs/ANTIGRAVITY.md).
 - **Optional window activation**: the app uses each provider's official CLI/profile only after you opt in. Codex starts through an isolated read-only prompt with web and shell tools disabled; Claude and GLM receive a minimal prompt. The schedule controls when these starts may happen.
-- No telemetry. Requests go only to the provider APIs above. Local credential files and the profile folders are git-ignored.
+- No telemetry. Besides the provider APIs above, the app connects only to GitHub for update checks and model prices, and to the remote view relay when you turn it on. Local credential files and the profile folders are git-ignored.
+
+The full privacy statement is in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## What's different from upstream
 Compared with `fmdz387/costats` v1.4.6 (the fork point):
