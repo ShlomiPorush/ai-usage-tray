@@ -1,5 +1,5 @@
 var SHELL_ID = self.SHELL_ID || "";
-var CACHE = "ai-usage-tray-shell-" + (SHELL_ID || "v37");
+var CACHE = "ai-usage-tray-shell-" + (SHELL_ID || "v38");
 var SHELL_INDEX = new URL("./shell/" + SHELL_ID + "/index.html", self.location.href).href;
 
 var SHELL = SHELL_ID
