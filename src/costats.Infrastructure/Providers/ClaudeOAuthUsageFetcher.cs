@@ -53,7 +53,6 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
 
     private readonly HttpClient _httpClient;
     private readonly string? _configDir;
-    private readonly bool _keepSessionActive;
     private readonly ILogger _logger;
 
     private int _consecutiveFailures;
@@ -65,25 +64,23 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
 
     public ProviderAuthenticationState AuthenticationState { get; private set; }
 
-    public ClaudeOAuthUsageFetcher() : this(new HttpClient(), configDir: null, keepSessionActive: false, logger: null)
+    public ClaudeOAuthUsageFetcher() : this(new HttpClient(), configDir: null, logger: null)
     {
     }
 
-    public ClaudeOAuthUsageFetcher(string configDir, bool keepSessionActive = false, ILogger? logger = null)
-        : this(new HttpClient(), configDir, keepSessionActive, logger)
+    public ClaudeOAuthUsageFetcher(string configDir, ILogger? logger = null)
+        : this(new HttpClient(), configDir, logger)
     {
     }
 
-    /// <summary>Test seam: the handler stands in for the network.</summary>
     internal ClaudeOAuthUsageFetcher(string configDir, HttpMessageHandler handler, ILogger? logger)
-        : this(new HttpClient(handler), configDir, keepSessionActive: false, logger)
+        : this(new HttpClient(handler), configDir, logger)
     {
     }
 
-    private ClaudeOAuthUsageFetcher(HttpClient httpClient, string? configDir, bool keepSessionActive, ILogger? logger)
+    private ClaudeOAuthUsageFetcher(HttpClient httpClient, string? configDir, ILogger? logger)
     {
         _configDir = configDir;
-        _keepSessionActive = keepSessionActive;
         _logger = logger ?? NullLogger.Instance;
         _httpClient = httpClient;
         _httpClient.BaseAddress = new Uri(BaseUrl);
@@ -123,20 +120,13 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
             return null;
         }
 
-        // 2. An expired token always needs recovery. The optional keep-active
-        // setting also asks Claude Code to maintain the shared session before
-        // expiry. Claude Code remains the owner of the OAuth refresh.
         var tokenExpired = IsTokenExpired(credentials);
-        if (ShouldRefreshSession(
-                _keepSessionActive,
-                tokenExpired,
-                IsTokenNearExpiry(credentials)))
+        if (tokenExpired || IsTokenNearExpiry(credentials))
         {
             _logger.LogDebug(
-                "Claude account {Account}: session refresh needed (token expired: {Expired}, keep active: {KeepActive})",
+                "Claude account {Account}: session refresh needed (token expired: {Expired})",
                 AccountLabel,
-                tokenExpired,
-                _keepSessionActive);
+                tokenExpired);
             await TryDelegatedRefreshAsync(cancellationToken).ConfigureAwait(false);
             credentials = await LoadCredentialsAsync(_configDir);
 
@@ -317,11 +307,6 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
         }
     }
 
-    /// <summary>
-    /// Runs <c>claude /status</c> which internally triggers Claude Code's
-    /// OAuth token refresh.  After the command returns the credentials file
-    /// is expected to contain a fresh token.
-    /// </summary>
     private async Task TryDelegatedRefreshAsync(CancellationToken cancellationToken)
     {
         if (DateTimeOffset.UtcNow < _refreshBlockedUntil)
@@ -339,57 +324,20 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
                 return;
             }
 
-            using var process = new Process();
-            process.StartInfo = new ProcessStartInfo
+            var outcome = await ClaudeCodeSessionRefresher
+                .RunAsync(claudePath, _configDir, AccountLabel, _logger, cancellationToken)
+                .ConfigureAwait(false);
+            if (outcome == ClaudeSessionRefreshOutcome.Renewed)
             {
-                FileName = claudePath,
-                Arguments = "/status",
-                // Pin to a trusted rooted directory so the CLI does not inherit
-                // and search an attacker-writable current directory.
-                WorkingDirectory = SystemExecutables.TrustedWorkingDirectory,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-
-            // Propagate the profile config dir so Claude Code uses the right credentials.
-            if (_configDir is not null)
-            {
-                process.StartInfo.EnvironmentVariables["CLAUDE_CONFIG_DIR"] = _configDir;
+                _refreshBlockedUntil = DateTimeOffset.UtcNow + RefreshCooldownSuccess;
+                return;
             }
 
-            var stopwatch = Stopwatch.StartNew();
-            process.Start();
-            _logger.LogDebug("Claude account {Account}: started claude /status (PID {Pid}) to refresh the session", AccountLabel, process.Id);
-
-            // Wait up to 5 seconds for the process to complete
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-
-            // Both pipes are redirected, so both must be drained: waiting for exit
-            // without reading them deadlocks as soon as the CLI fills a buffer.
-            var stdoutDrain = DrainAsync(process.StandardOutput, cts.Token);
-            var stderrDrain = DrainAsync(process.StandardError, cts.Token);
-
-            try
-            {
-                await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-                await Task.WhenAll(stdoutDrain, stderrDrain).ConfigureAwait(false);
-                _logger.LogDebug(
-                    "Claude account {Account}: claude /status exited with code {ExitCode} in {ElapsedMs} ms",
-                    AccountLabel,
-                    process.ExitCode,
-                    stopwatch.ElapsedMilliseconds);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // Timed out: kill the process but don't propagate
-                _logger.LogDebug("Claude account {Account}: claude /status did not finish within 5 s and was stopped", AccountLabel);
-                try { process.Kill(); } catch { /* best effort */ }
-            }
-
-            _refreshBlockedUntil = DateTimeOffset.UtcNow + RefreshCooldownSuccess;
+            _logger.LogWarning(
+                "Claude account {Account}: Claude Code did not renew the session ({Outcome})",
+                AccountLabel,
+                outcome);
+            _refreshBlockedUntil = DateTimeOffset.UtcNow + RefreshCooldownFailure;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -397,28 +345,12 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(
+            _logger.LogWarning(
                 "Claude account {Account}: session refresh through Claude Code failed: {ErrorKind}: {Error}",
                 AccountLabel,
                 ex.GetType().Name,
                 LogRedaction.Redact(ex.Message));
             _refreshBlockedUntil = DateTimeOffset.UtcNow + RefreshCooldownFailure;
-        }
-    }
-
-    /// <summary>
-    /// Reads a redirected stream to completion, ignoring failures. Never throws,
-    /// so an abandoned drain cannot surface as an unobserved task exception.
-    /// </summary>
-    private static async Task DrainAsync(StreamReader reader, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            // Draining exists only to keep the child's pipe from filling up.
         }
     }
 
@@ -677,12 +609,6 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
         var expiresAt = DateTimeOffset.FromUnixTimeMilliseconds(credentials.ExpiresAt.Value);
         return expiresAt - DateTimeOffset.UtcNow <= ProactiveRefreshLeadTime;
     }
-
-    internal static bool ShouldRefreshSession(
-        bool keepSessionActive,
-        bool tokenExpired,
-        bool tokenExpiresSoon) =>
-        tokenExpired || (keepSessionActive && tokenExpiresSoon);
 
     private static Task<ClaudeCredentials?> LoadCredentialsAsync(string? configDir) =>
         ClaudeCredentialFile.LoadAsync(configDir);

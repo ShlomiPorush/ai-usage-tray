@@ -14,8 +14,7 @@ public sealed record ProviderRowViewModel(
     bool IsShownInFloatingPanel = true,
     bool CanChangeFloatingPanelSelection = true,
     bool UsageAlertsEnabled = false,
-    int UsageAlertThreshold = 90,
-    bool KeepSessionActive = false)
+    int UsageAlertThreshold = 90)
 {
     /// <summary>The pulse provider id this row maps to ("claude:x", "codex:x", "zai", "copilot", "antigravity").</summary>
     public string ProviderId => AccountId is null ? Kind : $"{Kind}:{AccountId}";
@@ -24,10 +23,8 @@ public sealed record ProviderRowViewModel(
 
     public bool IsCodex => string.Equals(Kind, "codex", StringComparison.OrdinalIgnoreCase);
 
-    public bool CanKeepSessionActive =>
+    public bool CanRelogin =>
         string.Equals(Kind, "claude", StringComparison.OrdinalIgnoreCase) || IsCodex;
-
-    public bool CanRelogin => CanKeepSessionActive;
 
     public bool IsAntigravity => string.Equals(Kind, "antigravity", StringComparison.OrdinalIgnoreCase);
 

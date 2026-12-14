@@ -192,12 +192,11 @@ public sealed class SecretLoggingTests : IDisposable
         var logger = new CapturingLogger<CodexAppServerClient>();
         using var client = new CodexAppServerClient(fakeCodex, TimeSpan.FromSeconds(10), logger);
 
-        await client.FetchAsync(codexHome, refreshToken: true, CancellationToken.None);
+        await client.FetchAsync(codexHome, CancellationToken.None);
 
         var text = logger.AllText;
         Assert.Contains("account/read", text, StringComparison.Ordinal);
         Assert.Contains("account/rateLimits/read answered an", text, StringComparison.Ordinal);
-        Assert.Contains("refreshToken True", text, StringComparison.Ordinal);
         Assert.DoesNotContain("person@example.com", text, StringComparison.Ordinal);
         // The executable's path is logged on purpose (which Codex ran); the
         // account folder is only ever named, never given as a path.
@@ -215,7 +214,7 @@ public sealed class SecretLoggingTests : IDisposable
             TimeSpan.FromSeconds(5),
             logger);
 
-        var result = await client.FetchAsync(codexHome, refreshToken: false, CancellationToken.None);
+        var result = await client.FetchAsync(codexHome, CancellationToken.None);
 
         Assert.Null(result);
         Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Warning && entry.Text.Contains("codex-3", StringComparison.Ordinal));

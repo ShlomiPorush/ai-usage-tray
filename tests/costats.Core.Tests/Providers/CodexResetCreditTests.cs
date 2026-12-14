@@ -279,9 +279,8 @@ internal sealed class ResetClientFake : ICodexAppServerClient, ICodexResetCredit
     public TaskCompletionSource<ResetCreditOutcome>? Pending { get; set; }
     public List<(string Home, string Credit, string Key)> Calls { get; } = [];
     public int Reads { get; private set; }
-    public Task<CodexAppServerRateLimitSnapshot?> FetchAsync(string codexHome, bool refreshToken, CancellationToken cancellationToken)
+    public Task<CodexAppServerRateLimitSnapshot?> FetchAsync(string codexHome, CancellationToken cancellationToken)
     {
-        Assert.False(refreshToken);
         Reads++;
         return Task.FromResult(Snapshot);
     }

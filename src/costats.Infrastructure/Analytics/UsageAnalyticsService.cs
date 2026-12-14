@@ -142,8 +142,7 @@ public sealed record UsageHistoryOptions(
                 Id = account.Id,
                 Type = account.Type,
                 DisplayName = account.DisplayName,
-                ConfigDir = account.ConfigDir,
-                KeepSessionActive = account.KeepSessionActive
+                ConfigDir = account.ConfigDir
             })],
         AntigravityEnabled());
 }

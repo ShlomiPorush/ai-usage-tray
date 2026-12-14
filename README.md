@@ -40,7 +40,7 @@ A lightweight Windows tray app that shows, behind **one icon**, the live quota o
 - Model-scoped limits reported by Claude (e.g. the Fable weekly limit) shown per account.
 - Plan chips for Claude (`Max 5x`, `Max 20x`, `Pro`...) and Codex (`Plus`, `Pro Lite`...).
 - Optional primary account (star in Settings): drives the tray icon and is pinned to the top of the overview.
-- **Scheduled five-hour window starts**: opt in per provider, then limit automatic activation to local daily hours so an expired window can start before your workday. If the PC wakes during the schedule, the app catches up immediately.
+- **Scheduled five-hour window starts**: opt in per account, then limit automatic activation to local daily hours so an expired window can start before your workday. If the PC wakes during the schedule, the app catches up immediately.
 - **Warm stone light theme and two dark styles** (neutral charcoal by default, or the original blue steel), following the Windows theme by default.
 - Providers managed in Settings as a table with add/edit dialogs; changes apply without restarting.
 - **Move to another computer**: Settings → General → **Export settings** writes your accounts and preferences to a JSON file; **Import settings** on the other computer applies them at once. API keys, tokens and the remote view link are not included, and account folders under your user profile are moved to the new profile automatically.
@@ -98,7 +98,7 @@ The export file (`ai-usage-tray-settings.json`) carries the same settings minus 
 | `ShowRemainingPercentages` | `false` | Show remaining rather than used quota in desktop numbers and progress bars; colours preserve the same capacity warning state |
 | `ShowFloatingStatusPanel` | `false` | Show the movable always-on status panel with the same row design as the tray tooltip |
 | `FloatingPanelHiddenProviderIds[]` | empty | Provider ids hidden only from the floating panel; new accounts remain visible by default |
-| `AutoStartClaudeFiveHourWindow` / `AutoStartCodexFiveHourWindow` / `AutoStartZaiFiveHourWindow` | `false` | Opt-in activation of the next observed five-hour window through the matching official CLI/profile. GLM requires its coding-plan key. |
+| `Accounts[].AutoStartFiveHourWindow` / `AutoStartZaiFiveHourWindow` | `false` | Opt-in activation of the next observed five-hour window through the matching official CLI/profile, chosen per Claude or Codex account. GLM requires its coding-plan key. |
 | `SessionActivationScheduleEnabled` | `false` | Restrict automatic five-hour window starts to a daily local-time schedule. Expired windows wait outside it and catch up when the PC wakes during it. |
 | `SessionActivationScheduleStartHour` / `SessionActivationScheduleEndHour` | `6` / `18` | Start-inclusive and end-exclusive local hours. Overnight schedules are supported; matching hours pause automatic starts until corrected. |
 | `RemoteViewEnabled` + `RemoteViewUploadUrl` / `RemoteViewPageUrl` | `false` / empty | Remote view (see below) |

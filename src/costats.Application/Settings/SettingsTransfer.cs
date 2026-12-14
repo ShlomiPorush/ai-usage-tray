@@ -29,8 +29,6 @@ namespace costats.Application.Settings;
 /// serialized at all: the Z.AI keys (Credential Manager), the shipped
 /// remote-view defaults from <c>appsettings.json</c> and runtime-only values.
 /// The Copilot token never lives in <see cref="AppSettings"/>.</item>
-/// <item><see cref="AppSettings.LegacyKeepWidgetOpen"/>: a read-only migration
-/// shim that always serializes as absent.</item>
 /// <item><see cref="AppSettings.DebugLoggingEnabled"/> and
 /// <see cref="AppSettings.DebugLoggingEnabledAt"/>: troubleshooting for this
 /// machine, with its own seven-day clock.</item>
@@ -57,6 +55,8 @@ public static class SettingsTransfer
         nameof(AppSettings.FloatingPanelWidth),
         nameof(AppSettings.FloatingPanelHeight),
         nameof(AppSettings.LegacyKeepWidgetOpen),
+        nameof(AppSettings.LegacyAutoStartClaudeFiveHourWindow),
+        nameof(AppSettings.LegacyAutoStartCodexFiveHourWindow),
         nameof(AppSettings.DebugLoggingEnabled),
         nameof(AppSettings.DebugLoggingEnabledAt),
     };
@@ -209,7 +209,7 @@ public static class SettingsTransfer
                     Type = account.Type,
                     DisplayName = account.DisplayName,
                     ConfigDir = RemapProfilePath(account.ConfigDir, import.SourceUserProfile, targetUserProfile),
-                    KeepSessionActive = account.KeepSessionActive
+                    AutoStartFiveHourWindow = account.AutoStartFiveHourWindow
                 })
                 .ToList();
 

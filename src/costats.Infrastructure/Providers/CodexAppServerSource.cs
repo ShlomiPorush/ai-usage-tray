@@ -8,8 +8,7 @@ namespace costats.Infrastructure.Providers;
 public sealed record CodexAccountProfile(
     string Id,
     string DisplayName,
-    string CodexHome,
-    bool KeepSessionActive = false)
+    string CodexHome)
 {
     public string ValidatedId
     {
@@ -28,11 +27,9 @@ public sealed record CodexAccountProfile(
 
 public sealed class CodexAppServerSource : ISignalSource
 {
-    private static readonly TimeSpan SessionRefreshInterval = TimeSpan.FromMinutes(30);
     private readonly CodexAccountProfile _account;
     private readonly ICodexAppServerClient _client;
     private readonly ISessionActivationWindowRegistry? _windowRegistry;
-    private DateTimeOffset _nextSessionRefreshAt = DateTimeOffset.MinValue;
 
     public CodexAppServerSource(
         CodexAccountProfile account,
@@ -61,18 +58,7 @@ public sealed class CodexAppServerSource : ISignalSource
     public async Task<ProviderReading> ReadAsync(CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
-        var refreshToken = _account.KeepSessionActive && now >= _nextSessionRefreshAt;
-        if (refreshToken)
-        {
-            // Mark the cadence before the call so a fast failure cannot turn a
-            // one-minute usage interval into a one-minute forced-refresh loop.
-            _nextSessionRefreshAt = now + SessionRefreshInterval;
-        }
-
-        var snapshot = await _client.FetchAsync(
-            _account.CodexHome,
-            refreshToken,
-            cancellationToken).ConfigureAwait(false);
+        var snapshot = await _client.FetchAsync(_account.CodexHome, cancellationToken).ConfigureAwait(false);
         if (snapshot is null)
         {
             return new ProviderReading(

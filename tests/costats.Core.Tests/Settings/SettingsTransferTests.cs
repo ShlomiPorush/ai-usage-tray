@@ -41,8 +41,6 @@ public sealed class SettingsTransferTests
             nameof(AppSettings.ShowFloatingStatusPanel),
             nameof(AppSettings.FloatingPanelPosition),
             nameof(AppSettings.FloatingPanelHiddenProviderIds),
-            nameof(AppSettings.AutoStartClaudeFiveHourWindow),
-            nameof(AppSettings.AutoStartCodexFiveHourWindow),
             nameof(AppSettings.AutoStartZaiFiveHourWindow),
             nameof(AppSettings.SessionActivationScheduleEnabled),
             nameof(AppSettings.SessionActivationScheduleStartHour),
@@ -66,6 +64,8 @@ public sealed class SettingsTransferTests
             nameof(AppSettings.FloatingPanelWidth),
             nameof(AppSettings.FloatingPanelHeight),
             nameof(AppSettings.LegacyKeepWidgetOpen),
+            nameof(AppSettings.LegacyAutoStartClaudeFiveHourWindow),
+            nameof(AppSettings.LegacyAutoStartCodexFiveHourWindow),
             nameof(AppSettings.DebugLoggingEnabled),
             nameof(AppSettings.DebugLoggingEnabledAt),
         ];
@@ -184,6 +184,30 @@ public sealed class SettingsTransferTests
     }
 
     [Fact]
+    public void Importing_an_export_from_an_older_version_selects_every_account_of_an_enabled_provider()
+    {
+        var target = new AppSettings();
+        var parsed = Parse("""
+            {
+              "format": "ai-usage-tray-settings",
+              "schema": 1,
+              "settings": {
+                "autoStartCodexFiveHourWindow": true,
+                "accounts": [
+                  { "id": "claude-1", "type": "claude", "configDir": "C:\\Users\\shlomi\\.claude" },
+                  { "id": "codex-1", "type": "codex", "configDir": "C:\\Users\\shlomi\\.codex" }
+                ]
+              }
+            }
+            """);
+
+        SettingsTransfer.Apply(target, parsed, TargetProfile, _ => true);
+
+        Assert.Equal([false, true], target.Accounts!.Select(account => account.AutoStartFiveHourWindow));
+        Assert.DoesNotContain("autoStartCodexFiveHourWindow", Export(target), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Export_writes_the_envelope()
     {
         var root = JsonNode.Parse(Export(SourceSettings()))!.AsObject();
@@ -268,7 +292,7 @@ public sealed class SettingsTransferTests
         Assert.Equal(TargetProfile + @"\.claude", accounts[0].ConfigDir);
         Assert.Equal(TargetProfile + @"\.codex-work", accounts[1].ConfigDir);
         Assert.Equal(@"E:\shared\codex", accounts[2].ConfigDir);
-        Assert.True(accounts[1].KeepSessionActive);
+        Assert.Equal([false, true, false], accounts.Select(account => account.AutoStartFiveHourWindow));
 
         Assert.Equal(
             ["codex-1", "codex-2"],
@@ -378,8 +402,6 @@ public sealed class SettingsTransferTests
         Assert.True(target.ShowFloatingStatusPanel);
         Assert.Equal("top-left", target.FloatingPanelPosition);
         Assert.False(target.IsFloatingPanelProviderVisible("codex:codex-1"));
-        Assert.True(target.AutoStartClaudeFiveHourWindow);
-        Assert.True(target.AutoStartCodexFiveHourWindow);
         Assert.True(target.SessionActivationScheduleEnabled);
         Assert.Equal(7, target.SessionActivationScheduleStartHour);
         Assert.Equal(19, target.SessionActivationScheduleEndHour);
@@ -393,8 +415,8 @@ public sealed class SettingsTransferTests
         Assert.Equal(OtherWriteId, target.RemoteViewId);
 
         Assert.Equal(
-            source.Accounts!.Select(a => (a.Id, a.Type, a.DisplayName, a.ConfigDir, a.KeepSessionActive)),
-            target.Accounts!.Select(a => (a.Id, a.Type, a.DisplayName, a.ConfigDir, a.KeepSessionActive)));
+            source.Accounts!.Select(a => (a.Id, a.Type, a.DisplayName, a.ConfigDir, a.AutoStartFiveHourWindow)),
+            target.Accounts!.Select(a => (a.Id, a.Type, a.DisplayName, a.ConfigDir, a.AutoStartFiveHourWindow)));
     }
 
     private static string Export(AppSettings settings) =>
@@ -429,8 +451,6 @@ public sealed class SettingsTransferTests
             FloatingPanelWidth = 900,
             FloatingPanelHeight = 300,
             FloatingPanelPosition = "top-left",
-            AutoStartClaudeFiveHourWindow = true,
-            AutoStartCodexFiveHourWindow = true,
             SessionActivationScheduleEnabled = true,
             SessionActivationScheduleStartHour = 7,
             SessionActivationScheduleEndHour = 19,
@@ -457,7 +477,7 @@ public sealed class SettingsTransferTests
                     Type = MonitoredAccountSettings.CodexType,
                     DisplayName = "Work",
                     ConfigDir = SourceProfile + @"\.codex-work",
-                    KeepSessionActive = true
+                    AutoStartFiveHourWindow = true
                 },
                 new MonitoredAccountSettings
                 {

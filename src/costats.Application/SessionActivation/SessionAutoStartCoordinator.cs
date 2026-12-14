@@ -226,6 +226,12 @@ public sealed class SessionAutoStartCoordinator
 
         var verifiedWindowDuration = refresh.Reading.Usage!.SessionWindow!.Duration;
 
+        if (!EligibleTargets().Contains(target))
+        {
+            _logger.LogDebug("Session activation {ProviderId}: skipped, the account is no longer selected", target.ProviderId);
+            return;
+        }
+
         // Persist the attempt before the external side effect. If the app exits
         // after Claude Code sends the prompt but before we record success, the
         // next launch preflights the provider and sees the newly started window
@@ -486,26 +492,16 @@ public sealed class SessionAutoStartCoordinator
 
     private IEnumerable<SessionActivationTarget> EligibleTargets()
     {
-        if (_settings.AutoStartClaudeFiveHourWindow)
+        if (_settings.SessionActivationSuppressed)
         {
-            foreach (var account in _settings.GetEffectiveAccounts().Where(account => account.IsClaude))
-            {
-                yield return new SessionActivationTarget(
-                    $"claude:{account.Id}",
-                    SessionActivationProvider.Claude,
-                    account.ConfigDir);
-            }
+            yield break;
         }
 
-        if (_settings.AutoStartCodexFiveHourWindow)
+        foreach (var account in _settings.GetEffectiveAccounts().Where(account => account.AutoStartFiveHourWindow))
         {
-            foreach (var account in _settings.GetEffectiveAccounts().Where(account => account.IsCodex))
-            {
-                yield return new SessionActivationTarget(
-                    $"codex:{account.Id}",
-                    SessionActivationProvider.Codex,
-                    account.ConfigDir);
-            }
+            yield return account.IsClaude
+                ? new SessionActivationTarget($"claude:{account.Id}", SessionActivationProvider.Claude, account.ConfigDir)
+                : new SessionActivationTarget($"codex:{account.Id}", SessionActivationProvider.Codex, account.ConfigDir);
         }
 
         if (_settings.AutoStartZaiFiveHourWindow && _settings.HasZaiCodingKey)

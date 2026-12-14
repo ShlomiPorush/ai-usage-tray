@@ -103,8 +103,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         floatingPanelPosition = settings.FloatingPanelPosition;
         usageAlertsEnabled = settings.UsageAlertsEnabled;
         usageResetAlertsEnabled = settings.UsageResetAlertsEnabled;
-        autoStartClaudeFiveHourWindow = settings.AutoStartClaudeFiveHourWindow;
-        autoStartCodexFiveHourWindow = settings.AutoStartCodexFiveHourWindow;
         sessionActivationScheduleEnabled = settings.SessionActivationScheduleEnabled;
         if (!settings.HasZaiCodingKey)
         {
@@ -169,9 +167,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
     private bool isClearingUsageCache;
 
     [ObservableProperty]
-    private bool autoStartClaudeFiveHourWindow;
-
-    [ObservableProperty]
     private bool showRemainingPercentages;
 
     [ObservableProperty]
@@ -190,9 +185,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
     private bool usageResetAlertsEnabled;
 
     [ObservableProperty]
-    private bool autoStartCodexFiveHourWindow;
-
-    [ObservableProperty]
     private bool autoStartZaiFiveHourWindow;
 
     [ObservableProperty]
@@ -202,6 +194,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
 
     /// <summary>One row per monitored provider: Claude/Codex accounts plus Z.AI and Copilot when configured.</summary>
     public System.Collections.ObjectModel.ObservableCollection<ProviderRowViewModel> ProviderRows { get; } = new();
+
+    public System.Collections.ObjectModel.ObservableCollection<SessionAutoStartGroupViewModel> SessionAutoStartGroups { get; } = new();
 
     [ObservableProperty]
     private string accountsRestartMessage = string.Empty;
@@ -643,8 +637,27 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         }
     }
 
+    public void RefreshAccountRows() => RebuildProviderRows();
+
+    private void RebuildSessionAutoStartGroups()
+    {
+        SessionAutoStartGroups.Clear();
+        var accounts = (_settings.Accounts ?? []).Where(account => account.IsValid).ToList();
+        SessionAutoStartGroups.Add(SessionAutoStartGroupViewModel.Create(
+            "Automatically start new Claude 5-hour windows",
+            "After an observed window expires, starts the next one with a minimal Claude Code prompt.",
+            accounts.Where(account => account.IsClaude).ToList(),
+            SaveSettingsInBackground));
+        SessionAutoStartGroups.Add(SessionAutoStartGroupViewModel.Create(
+            "Automatically start new Codex 5-hour windows",
+            "When an account is idle, starts a window with an isolated read-only Codex prompt, then starts the next one after expiry.",
+            accounts.Where(account => account.IsCodex).ToList(),
+            SaveSettingsInBackground));
+    }
+
     private void RebuildProviderRows()
     {
+        RebuildSessionAutoStartGroups();
         ProviderRows.Clear();
         var rows = new List<ProviderRowViewModel>();
         foreach (var account in (_settings.Accounts ?? []).Where(a => a.IsValid))
@@ -659,8 +672,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
                 IsPrimaryProvider(providerId),
                 _settings.IsFloatingPanelProviderVisible(providerId),
                 UsageAlertsEnabled: _settings.IsUsageAlertProviderEnabled(providerId),
-                UsageAlertThreshold: _settings.GetUsageAlertThreshold(providerId),
-                KeepSessionActive: account.KeepSessionActive));
+                UsageAlertThreshold: _settings.GetUsageAlertThreshold(providerId)));
         }
 
         if (_settings.HasZaiKey)
@@ -775,28 +787,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
     private void TestNotification()
     {
         TestNotificationRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    [RelayCommand]
-    private void ToggleKeepSessionActive(ProviderRowViewModel? row)
-    {
-        if (row is not { CanKeepSessionActive: true, AccountId: not null })
-        {
-            return;
-        }
-
-        var account = (_settings.Accounts ?? []).FirstOrDefault(candidate =>
-            (candidate.IsClaude || candidate.IsCodex) &&
-            string.Equals(candidate.Id, row.AccountId, StringComparison.OrdinalIgnoreCase));
-        if (account is null)
-        {
-            return;
-        }
-
-        account.KeepSessionActive = !row.KeepSessionActive;
-        ApplyAccountsChanged(account.KeepSessionActive
-            ? $"Session refresh enabled for {row.Name}."
-            : $"Session refresh disabled for {row.Name}.");
     }
 
     [RelayCommand]
@@ -1148,18 +1138,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         _settings.FloatingPanelPosition = normalized;
         SaveSettingsInBackground();
         _pulseOrchestrator.RepublishLastState();
-    }
-
-    partial void OnAutoStartClaudeFiveHourWindowChanged(bool value)
-    {
-        _settings.AutoStartClaudeFiveHourWindow = value;
-        SaveSettingsInBackground();
-    }
-
-    partial void OnAutoStartCodexFiveHourWindowChanged(bool value)
-    {
-        _settings.AutoStartCodexFiveHourWindow = value;
-        SaveSettingsInBackground();
     }
 
     partial void OnAutoStartZaiFiveHourWindowChanged(bool value)
@@ -2029,8 +2007,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         ShowFloatingStatusPanel = _settings.ShowFloatingStatusPanel;
         UsageAlertsEnabled = _settings.UsageAlertsEnabled;
         UsageResetAlertsEnabled = _settings.UsageResetAlertsEnabled;
-        AutoStartClaudeFiveHourWindow = _settings.AutoStartClaudeFiveHourWindow;
-        AutoStartCodexFiveHourWindow = _settings.AutoStartCodexFiveHourWindow;
         AutoStartZaiFiveHourWindow = _settings.AutoStartZaiFiveHourWindow;
         SessionActivationScheduleEnabled = _settings.SessionActivationScheduleEnabled;
         RemoteViewUploadUrl = _settings.RemoteViewUploadUrl ?? string.Empty;
