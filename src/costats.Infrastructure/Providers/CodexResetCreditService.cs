@@ -47,7 +47,7 @@ public sealed class CodexResetCreditService
     }
 
     public Task<CodexAppServerRateLimitSnapshot?> LoadAsync(string codexHome, CancellationToken cancellationToken) =>
-        _reader.FetchAsync(codexHome, refreshToken: false, cancellationToken);
+        _reader.FetchAsync(codexHome, cancellationToken);
 
     public async Task<ResetCreditOutcome> RedeemAsync(
         string codexHome, string creditId, CancellationToken cancellationToken)

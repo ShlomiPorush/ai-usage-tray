@@ -46,7 +46,7 @@ public sealed class CodexFailureLoggingTests : IDisposable
         // Three refreshes while Codex cannot start.
         for (var i = 0; i < 3; i++)
         {
-            await client.FetchAsync(codexHome, refreshToken: false, CancellationToken.None);
+            await client.FetchAsync(codexHome, CancellationToken.None);
         }
 
         Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
@@ -61,8 +61,8 @@ public sealed class CodexFailureLoggingTests : IDisposable
             "ping -n 6 127.0.0.1 >nul",
             ""));
 
-        var result = await client.FetchAsync(codexHome, refreshToken: false, CancellationToken.None);
-        await client.FetchAsync(codexHome, refreshToken: false, CancellationToken.None);
+        var result = await client.FetchAsync(codexHome, CancellationToken.None);
+        await client.FetchAsync(codexHome, CancellationToken.None);
 
         Assert.NotNull(result);
         Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Information && entry.Text.Contains("works again", StringComparison.Ordinal));
@@ -76,9 +76,9 @@ public sealed class CodexFailureLoggingTests : IDisposable
         var logger = new CapturingLogger<CodexAppServerClient>();
         using var missing = new CodexAppServerClient(Path.Combine(_root, "missing.exe"), TimeSpan.FromSeconds(5), logger);
 
-        await missing.FetchAsync(codexHome, refreshToken: false, CancellationToken.None);
-        await missing.FetchAsync(codexHome, refreshToken: false, CancellationToken.None);
-        await missing.FetchAsync(Path.Combine(_root, "codex-3"), refreshToken: false, CancellationToken.None);
+        await missing.FetchAsync(codexHome, CancellationToken.None);
+        await missing.FetchAsync(codexHome, CancellationToken.None);
+        await missing.FetchAsync(Path.Combine(_root, "codex-3"), CancellationToken.None);
 
         // One warning per account: codex-2 once despite two failures, codex-3 once.
         Assert.Equal(2, logger.Entries.Count(entry => entry.Level == LogLevel.Warning));

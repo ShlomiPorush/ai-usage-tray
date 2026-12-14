@@ -153,8 +153,6 @@ public sealed class SessionAutoStartCoordinatorTests
     {
         var settings = new AppSettings
         {
-            AutoStartClaudeFiveHourWindow = true,
-            AutoStartCodexFiveHourWindow = true,
             AutoStartZaiFiveHourWindow = true,
             ZAiCodingApiKey = "test-only-key",
             Accounts =
@@ -164,14 +162,16 @@ public sealed class SessionAutoStartCoordinatorTests
                     Id = "work",
                     Type = MonitoredAccountSettings.ClaudeType,
                     DisplayName = "Claude",
-                    ConfigDir = @"C:\profiles\claude-work"
+                    ConfigDir = @"C:\profiles\claude-work",
+                    AutoStartFiveHourWindow = true
                 },
                 new MonitoredAccountSettings
                 {
                     Id = "gpt",
                     Type = MonitoredAccountSettings.CodexType,
                     DisplayName = "GPT",
-                    ConfigDir = @"C:\profiles\codex-gpt"
+                    ConfigDir = @"C:\profiles\codex-gpt",
+                    AutoStartFiveHourWindow = true
                 }
             ]
         };
@@ -228,11 +228,10 @@ public sealed class SessionAutoStartCoordinatorTests
     }
 
     [Fact]
-    public async Task Codex_accounts_require_their_own_toggle()
+    public async Task An_account_that_is_not_selected_never_starts_a_window()
     {
         var settings = new AppSettings
         {
-            AutoStartClaudeFiveHourWindow = true,
             AutoStartZaiFiveHourWindow = true,
             Accounts =
             [
@@ -262,6 +261,57 @@ public sealed class SessionAutoStartCoordinatorTests
 
         Assert.Empty(activator.Calls);
         Assert.Empty(orchestrator.Refreshes);
+    }
+
+    [Fact]
+    public async Task Only_the_selected_account_of_a_provider_starts_a_window()
+    {
+        var harness = Harness.Claude(Baseline.AddMinutes(-1), Baseline);
+        harness.Settings.Accounts!.Add(new MonitoredAccountSettings
+        {
+            Id = "home",
+            Type = MonitoredAccountSettings.ClaudeType,
+            DisplayName = "Home",
+            ConfigDir = @"C:\profiles\claude-home"
+        });
+        harness.Orchestrator.CurrentState = new PulseState(
+            new Dictionary<string, ProviderReading>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["claude:work"] = Reading("claude:work", Baseline.AddMinutes(-1), TimeSpan.FromHours(5)),
+                ["claude:home"] = Reading("claude:home", Baseline.AddMinutes(-1), TimeSpan.FromHours(5))
+            },
+            Baseline,
+            [],
+            false,
+            RefreshTrigger.Scheduled);
+
+        await harness.Coordinator.CheckOnceAsync(CancellationToken.None);
+
+        var call = Assert.Single(harness.Activator.Calls);
+        Assert.Equal("claude:work", call.ProviderId);
+    }
+
+    [Fact]
+    public async Task An_account_turned_off_during_the_check_does_not_start_a_window()
+    {
+        var harness = Harness.Claude(Baseline.AddMinutes(-1), Baseline);
+        harness.Orchestrator.OnRefresh = _ => harness.Settings.Accounts![0].AutoStartFiveHourWindow = false;
+
+        await harness.Coordinator.CheckOnceAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Activator.Calls);
+        Assert.Empty(harness.Store.Current);
+    }
+
+    [Fact]
+    public async Task A_preview_run_never_starts_a_window()
+    {
+        var harness = Harness.Claude(Baseline.AddMinutes(-1), Baseline);
+        harness.Settings.SessionActivationSuppressed = true;
+
+        await harness.Coordinator.CheckOnceAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Activator.Calls);
     }
 
     [Fact]
@@ -768,7 +818,6 @@ public sealed class SessionAutoStartCoordinatorTests
         {
             var settings = new AppSettings
             {
-                AutoStartClaudeFiveHourWindow = true,
                 Accounts =
                 [
                     new MonitoredAccountSettings
@@ -776,7 +825,8 @@ public sealed class SessionAutoStartCoordinatorTests
                         Id = "work",
                         Type = MonitoredAccountSettings.ClaudeType,
                         DisplayName = "Claude",
-                        ConfigDir = @"C:\profiles\claude-work"
+                        ConfigDir = @"C:\profiles\claude-work",
+                        AutoStartFiveHourWindow = true
                     }
                 ]
             };
@@ -797,7 +847,6 @@ public sealed class SessionAutoStartCoordinatorTests
         {
             var settings = new AppSettings
             {
-                AutoStartCodexFiveHourWindow = true,
                 Accounts =
                 [
                     new MonitoredAccountSettings
@@ -805,7 +854,8 @@ public sealed class SessionAutoStartCoordinatorTests
                         Id = "gpt",
                         Type = MonitoredAccountSettings.CodexType,
                         DisplayName = "GPT",
-                        ConfigDir = @"C:\profiles\codex-gpt"
+                        ConfigDir = @"C:\profiles\codex-gpt",
+                        AutoStartFiveHourWindow = true
                     }
                 ]
             };

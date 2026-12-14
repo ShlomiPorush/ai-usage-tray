@@ -47,8 +47,7 @@ public sealed class AccountSourceRegistry : IAccountSourceRegistry
                         new CodexAccountProfile(
                             account.Id,
                             displayName,
-                            account.ConfigDir,
-                            account.KeepSessionActive),
+                            account.ConfigDir),
                         _codexClient,
                         _windowRegistry));
                 }
@@ -58,7 +57,6 @@ public sealed class AccountSourceRegistry : IAccountSourceRegistry
                         new ClaudeAccountProfile(account.Id, displayName, account.ConfigDir),
                         new ClaudeOAuthUsageFetcher(
                             account.ConfigDir,
-                            account.KeepSessionActive,
                             _loggerFactory?.CreateLogger<ClaudeOAuthUsageFetcher>()),
                         _windowRegistry));
                 }

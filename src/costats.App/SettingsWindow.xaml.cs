@@ -89,6 +89,7 @@ namespace costats.App
             {
                 viewModel.RefreshUpdateAvailability();
                 viewModel.RefreshUsageCacheInfo();
+                viewModel.RefreshAccountRows();
             }
 
             SelectCategory(initialCategory ?? SettingsCategory.General);

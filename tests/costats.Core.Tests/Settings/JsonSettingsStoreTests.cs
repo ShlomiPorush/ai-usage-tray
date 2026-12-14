@@ -165,8 +165,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
     {
         var store = new JsonSettingsStore(new FakeCredentialVault(), _root);
         var defaults = new AppSettings();
-        Assert.False(defaults.AutoStartClaudeFiveHourWindow);
-        Assert.False(defaults.AutoStartCodexFiveHourWindow);
+        Assert.False(new MonitoredAccountSettings().AutoStartFiveHourWindow);
         Assert.False(defaults.AutoStartZaiFiveHourWindow);
         Assert.False(defaults.SessionActivationScheduleEnabled);
         Assert.Equal(6, defaults.SessionActivationScheduleStartHour);
@@ -175,8 +174,11 @@ public sealed class JsonSettingsStoreTests : IDisposable
         await store.SaveAsync(
             new AppSettings
             {
-                AutoStartClaudeFiveHourWindow = true,
-                AutoStartCodexFiveHourWindow = true,
+                Accounts =
+                [
+                    new MonitoredAccountSettings { Id = "claude-1", Type = "claude", ConfigDir = "/home/u/.claude", AutoStartFiveHourWindow = true },
+                    new MonitoredAccountSettings { Id = "codex-1", Type = "codex", ConfigDir = "/home/u/.codex" }
+                ],
                 AutoStartZaiFiveHourWindow = true,
                 SessionActivationScheduleEnabled = true,
                 SessionActivationScheduleStartHour = 7,
@@ -185,8 +187,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
             CancellationToken.None);
 
         var loaded = await store.LoadAsync(CancellationToken.None);
-        Assert.True(loaded.AutoStartClaudeFiveHourWindow);
-        Assert.True(loaded.AutoStartCodexFiveHourWindow);
+        Assert.True(loaded.Accounts![0].AutoStartFiveHourWindow);
+        Assert.False(loaded.Accounts[1].AutoStartFiveHourWindow);
         Assert.True(loaded.AutoStartZaiFiveHourWindow);
         Assert.True(loaded.SessionActivationScheduleEnabled);
         Assert.Equal(7, loaded.SessionActivationScheduleStartHour);
@@ -314,6 +316,40 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var loaded = await store.LoadAsync(CancellationToken.None);
 
         Assert.True(loaded.ShowFloatingStatusPanel);
+    }
+
+    [Fact]
+    public async Task Provider_wide_automatic_starts_from_older_versions_select_every_account_of_that_provider()
+    {
+        var settingsDirectory = Path.Combine(_root, AppDataPaths.FolderName);
+        Directory.CreateDirectory(settingsDirectory);
+        await File.WriteAllTextAsync(
+            Path.Combine(settingsDirectory, "settings.json"),
+            """
+            {
+              "autoStartClaudeFiveHourWindow": true,
+              "autoStartCodexFiveHourWindow": false,
+              "accounts": [
+                { "id": "claude-1", "type": "claude", "configDir": "/home/u/.claude" },
+                { "id": "claude-2", "type": "claude", "configDir": "/home/u/.claude-2" },
+                { "id": "codex-1", "type": "codex", "configDir": "/home/u/.codex" }
+              ]
+            }
+            """);
+
+        var store = new JsonSettingsStore(new FakeCredentialVault(), _root);
+        var loaded = await store.LoadAsync(CancellationToken.None);
+
+        Assert.Equal([true, true, false], loaded.Accounts!.Select(account => account.AutoStartFiveHourWindow));
+
+        loaded.Accounts![1].AutoStartFiveHourWindow = false;
+        await store.SaveAsync(loaded, CancellationToken.None);
+        var saved = await File.ReadAllTextAsync(SettingsPath);
+        Assert.DoesNotContain("autoStartClaudeFiveHourWindow", saved, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("autoStartCodexFiveHourWindow", saved, StringComparison.OrdinalIgnoreCase);
+
+        var reloaded = await new JsonSettingsStore(new FakeCredentialVault(), _root).LoadAsync(CancellationToken.None);
+        Assert.Equal([true, false, false], reloaded.Accounts!.Select(account => account.AutoStartFiveHourWindow));
     }
 
     [Fact]

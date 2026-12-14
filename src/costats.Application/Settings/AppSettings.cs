@@ -3,7 +3,7 @@ using costats.Application.Windowing;
 
 namespace costats.Application.Settings;
 
-public sealed class AppSettings
+public sealed class AppSettings : System.Text.Json.Serialization.IJsonOnDeserialized
 {
     /// <summary>
     /// Held while settings are serialized for a save, and by any change of
@@ -120,6 +120,9 @@ public sealed class AppSettings
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AntigravityProbeSuppressed { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SessionActivationSuppressed { get; set; }
 
     /// <summary>
     /// When true, the widget overview cards also show each window's reset
@@ -323,18 +326,36 @@ public sealed class AppSettings
         }
     }
 
-    /// <summary>
-    /// Explicitly opts in to starting idle or expired Claude five-hour windows
-    /// with a minimal Haiku prompt through the official Claude Code CLI. Off by
-    /// default because this consumes subscription quota.
-    /// </summary>
-    public bool AutoStartClaudeFiveHourWindow { get; set; } = false;
+    private bool legacyAutoStartClaude;
+    private bool legacyAutoStartCodex;
 
-    /// <summary>
-    /// Explicitly opts in to starting idle or expired OpenAI/Codex five-hour
-    /// windows through the matching account's official Codex CLI.
-    /// </summary>
-    public bool AutoStartCodexFiveHourWindow { get; set; } = false;
+    [System.Text.Json.Serialization.JsonPropertyName("autoStartClaudeFiveHourWindow")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyAutoStartClaudeFiveHourWindow
+    {
+        get => null;
+        set => legacyAutoStartClaude = value == true;
+    }
+
+    [System.Text.Json.Serialization.JsonPropertyName("autoStartCodexFiveHourWindow")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyAutoStartCodexFiveHourWindow
+    {
+        get => null;
+        set => legacyAutoStartCodex = value == true;
+    }
+
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        foreach (var account in Accounts ?? [])
+        {
+            if (account is not null &&
+                ((account.IsClaude && legacyAutoStartClaude) || (account.IsCodex && legacyAutoStartCodex)))
+            {
+                account.AutoStartFiveHourWindow = true;
+            }
+        }
+    }
 
     /// <summary>
     /// The Z.AI equivalent, using Claude Code with the coding-plan endpoint and
@@ -668,11 +689,7 @@ public sealed class MonitoredAccountSettings
     /// <summary>CODEX_HOME for Codex accounts, CLAUDE_CONFIG_DIR for Claude accounts.</summary>
     public string ConfigDir { get; set; } = string.Empty;
 
-    /// <summary>
-    /// When enabled, the monitor periodically asks the provider's official
-    /// client to refresh the account session before it expires.
-    /// </summary>
-    public bool KeepSessionActive { get; set; }
+    public bool AutoStartFiveHourWindow { get; set; }
 
     public bool IsClaude => string.Equals(Type, ClaudeType, StringComparison.OrdinalIgnoreCase);
     public bool IsCodex => string.Equals(Type, CodexType, StringComparison.OrdinalIgnoreCase);

@@ -543,9 +543,7 @@ namespace costats.App
                 return;
             }
 
-            settings.AutoStartClaudeFiveHourWindow = false;
-            settings.AutoStartCodexFiveHourWindow = false;
-            settings.AutoStartZaiFiveHourWindow = false;
+            settings.SessionActivationSuppressed = true;
             // Runtime only, never saved: a preview run must not start agy, and
             // must not turn the provider off in the user's settings either.
             settings.AntigravityProbeSuppressed = true;

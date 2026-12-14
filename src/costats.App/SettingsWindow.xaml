@@ -575,27 +575,46 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource SettingsCard}">
-                                <CheckBox IsChecked="{Binding AutoStartClaudeFiveHourWindow}" Style="{StaticResource SettingsToggle}"
-                                          AutomationProperties.Name="Automatically start new Claude 5-hour windows">
-                                    <StackPanel>
-                                        <TextBlock Text="Automatically start new Claude 5-hour windows" Style="{StaticResource SettingLabel}" />
-                                        <TextBlock Text="After an observed window expires, starts the next one with a minimal Claude Code prompt."
-                                                   Style="{StaticResource SettingDescription}" />
-                                    </StackPanel>
-                                </CheckBox>
-                            </Border>
-
-                            <Border Style="{StaticResource SettingsCard}">
-                                <CheckBox IsChecked="{Binding AutoStartCodexFiveHourWindow}" Style="{StaticResource SettingsToggle}"
-                                          AutomationProperties.Name="Automatically start new Codex 5-hour windows">
-                                    <StackPanel>
-                                        <TextBlock Text="Automatically start new Codex 5-hour windows" Style="{StaticResource SettingLabel}" />
-                                        <TextBlock Text="When an account is idle, starts a window with an isolated read-only Codex prompt, then starts the next one after expiry."
-                                                   Style="{StaticResource SettingDescription}" />
-                                    </StackPanel>
-                                </CheckBox>
-                            </Border>
+                            <ItemsControl ItemsSource="{Binding SessionAutoStartGroups}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource SettingsCard}"
+                                                Visibility="{Binding HasAccounts, Converter={x:Static local:BoolToVisibilityConverter.Instance}}">
+                                            <StackPanel>
+                                                <StackPanel Visibility="{Binding ShowsAccountNames, Converter={x:Static local:BoolToVisibilityConverter.Instance}}">
+                                                    <TextBlock Text="{Binding Title}" Style="{StaticResource SettingLabel}" />
+                                                    <TextBlock Text="{Binding Description}" Style="{StaticResource SettingDescription}" />
+                                                </StackPanel>
+                                                <ItemsControl ItemsSource="{Binding Accounts}" Focusable="False">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <CheckBox IsChecked="{Binding IsEnabled}" AutomationProperties.Name="{Binding AccessibleName}">
+                                                                <CheckBox.Style>
+                                                                    <Style TargetType="CheckBox" BasedOn="{StaticResource SettingsToggle}">
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding HasDescription}" Value="False">
+                                                                                <Setter Property="Margin" Value="0,10,0,0" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </CheckBox.Style>
+                                                                <StackPanel>
+                                                                    <TextBlock Text="{Binding Label}" Style="{StaticResource SettingLabel}" />
+                                                                    <TextBlock Text="{Binding Description}" Style="{StaticResource SettingDescription}"
+                                                                               Visibility="{Binding HasDescription, Converter={x:Static local:BoolToVisibilityConverter.Instance}}" />
+                                                                    <TextBlock Text="{Binding Folder}" ToolTip="{Binding Folder}" FontSize="12" FontFamily="Consolas" Margin="0,2,0,0"
+                                                                               Foreground="{DynamicResource TextFaintBrush}" TextTrimming="CharacterEllipsis"
+                                                                               Visibility="{Binding HasFolder, Converter={x:Static local:BoolToVisibilityConverter.Instance}}" />
+                                                                </StackPanel>
+                                                            </CheckBox>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
 
                             <Border Style="{StaticResource SettingsCard}">
                                 <CheckBox IsChecked="{Binding AutoStartZaiFiveHourWindow}"
@@ -807,63 +826,47 @@
                         <!-- Accounts -->
                         <StackPanel x:Name="AccountsPage" Style="{StaticResource SettingsPage}">
                             <TextBlock Text="Each account points at the local profile folder its login lives in (CLAUDE_CONFIG_DIR for Claude, CODEX_HOME for Codex). Sign in with the official CLI inside that folder; this app never stores provider passwords."
-                                       Style="{StaticResource SettingDescription}" Margin="2,0,0,6" />
-                            <TextBlock Text="Keep session active is optional and off by default. For Claude and Codex it periodically asks the provider's official client to refresh the account session before it expires. It does not start an agent session or spend quota."
                                        Style="{StaticResource SettingDescription}" Margin="2,0,0,14" />
 
                             <ItemsControl ItemsSource="{Binding ProviderRows}" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <!-- Identity on the first row, actions on their own row, so the name
-                                             and folder keep the full card width even when the window is narrow. -->
-                                        <Border Style="{StaticResource SettingsCard}">
-                                            <StackPanel>
-                                                <DockPanel>
-                                                    <Border DockPanel.Dock="Left" CornerRadius="6" Padding="6,4" VerticalAlignment="Center"
-                                                            Background="{DynamicResource KindBadgeBrush}" Margin="0,0,14,0" Width="88">
-                                                        <TextBlock Text="{Binding KindLabel}" FontSize="12" FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
-                                                    </Border>
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock Text="{Binding Detail}" FontSize="12" FontFamily="Consolas" Margin="0,2,0,0"
-                                                                   Foreground="{DynamicResource TextFaintBrush}" TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
-                                                </DockPanel>
-                                                <DockPanel Margin="0,12,0,0" LastChildFill="False">
-                                                    <CheckBox DockPanel.Dock="Left" IsChecked="{Binding KeepSessionActive, Mode=OneWay}"
-                                                              Command="{Binding DataContext.ToggleKeepSessionActiveCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                              CommandParameter="{Binding}"
-                                                              Style="{StaticResource SettingsToggle}" VerticalAlignment="Center"
-                                                              Visibility="{Binding CanKeepSessionActive, Converter={x:Static local:BoolToVisibilityConverter.Instance}}"
-                                                              ToolTip="Periodically refresh this account session through the provider's official client"
-                                                              AutomationProperties.Name="Keep active">
-                                                        <TextBlock Text="Keep active" FontSize="13"
-                                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                    </CheckBox>
-                                                    <Button Content="&#x2715;" DockPanel.Dock="Right" Width="34" Height="32" Padding="0"
-                                                            ToolTip="Remove" AutomationProperties.Name="Remove"
-                                                            Command="{Binding DataContext.RemoveProviderRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"
-                                                            Style="{StaticResource SettingsButton}" Margin="6,0,0,0" />
-                                                    <Button Content="Edit" DockPanel.Dock="Right" Height="32" Padding="12,0"
-                                                            Click="OnEditRowClick"
-                                                            Style="{StaticResource SettingsButton}" />
-                                                    <Button Content="Relogin" DockPanel.Dock="Right" Height="32" Padding="12,0"
-                                                            ToolTip="Sign in again with this account's official CLI"
-                                                            Command="{Binding DataContext.ReloginProviderRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"
-                                                            Style="{StaticResource SettingsButton}" Margin="0,0,6,0"
-                                                            Visibility="{Binding CanRelogin, Converter={x:Static local:BoolToVisibilityConverter.Instance}}" />
-                                                    <Button Content="{Binding PrimaryGlyph}" DockPanel.Dock="Right" Width="34" Height="32" Padding="0"
+                                        <Border Style="{StaticResource SettingsCard}" Padding="16,10">
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Left" CornerRadius="6" Padding="6,4" VerticalAlignment="Center"
+                                                        Background="{DynamicResource KindBadgeBrush}" Margin="0,0,14,0" Width="88">
+                                                    <TextBlock Text="{Binding KindLabel}" FontSize="12" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                                                </Border>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                    <Button Content="{Binding PrimaryGlyph}" Width="34" Height="32" Padding="0"
                                                             FontSize="14" ToolTip="Primary account: its status drives the tray icon and it is pinned to the top of the overview"
                                                             AutomationProperties.Name="Primary account"
                                                             Command="{Binding DataContext.SetPrimaryRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                             CommandParameter="{Binding}"
                                                             Style="{StaticResource SettingsButton}" Margin="0,0,6,0" />
-                                                </DockPanel>
-                                            </StackPanel>
+                                                    <Button Content="Relogin" Height="32" Padding="12,0"
+                                                            ToolTip="Sign in again with this account's official CLI"
+                                                            Command="{Binding DataContext.ReloginProviderRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Style="{StaticResource SettingsButton}" Margin="0,0,6,0"
+                                                            Visibility="{Binding CanRelogin, Converter={x:Static local:BoolToVisibilityConverter.Instance}}" />
+                                                    <Button Content="Edit" Height="32" Padding="12,0"
+                                                            Click="OnEditRowClick"
+                                                            Style="{StaticResource SettingsButton}" />
+                                                    <Button Content="&#x2715;" Width="34" Height="32" Padding="0"
+                                                            ToolTip="Remove" AutomationProperties.Name="Remove"
+                                                            Command="{Binding DataContext.RemoveProviderRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Style="{StaticResource SettingsButton}" Margin="6,0,0,0" />
+                                                </StackPanel>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Detail}" ToolTip="{Binding Detail}" FontSize="12" FontFamily="Consolas" Margin="0,2,0,0"
+                                                               Foreground="{DynamicResource TextFaintBrush}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </DockPanel>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
