@@ -204,6 +204,15 @@
     "cache_creation_input_token_cost": 0.000005,
     "cache_creation_input_token_cost_above_1hr": 0.000008
   },
+  "claude-opus-5-6": {
+    "litellm_provider": "anthropic",
+    "mode": "chat",
+    "input_cost_per_token": 0.000004,
+    "output_cost_per_token": 0.00002,
+    "cache_read_input_token_cost": 2e-7,
+    "cache_creation_input_token_cost": 0.000005,
+    "cache_creation_input_token_cost_above_1hr": 0.000008
+  },
   "claude-sonnet-4": {
     "litellm_provider": "anthropic",
     "mode": "chat",
@@ -259,6 +268,15 @@
     "cache_creation_input_token_cost_above_1hr": 0.000004
   },
   "claude-sonnet-5-5": {
+    "litellm_provider": "anthropic",
+    "mode": "chat",
+    "input_cost_per_token": 0.000002,
+    "output_cost_per_token": 0.00001,
+    "cache_read_input_token_cost": 1e-7,
+    "cache_creation_input_token_cost": 0.0000025,
+    "cache_creation_input_token_cost_above_1hr": 0.000004
+  },
+  "claude-sonnet-5-6": {
     "litellm_provider": "anthropic",
     "mode": "chat",
     "input_cost_per_token": 0.000002,
@@ -1059,6 +1077,14 @@
     "cache_read_input_token_cost": 1e-8,
     "cache_creation_input_token_cost": 1.25e-7
   },
+  "gpt-6-luna-healthcare": {
+    "litellm_provider": "openai",
+    "mode": "responses",
+    "input_cost_per_token": 1e-7,
+    "output_cost_per_token": 5e-7,
+    "cache_read_input_token_cost": 1e-8,
+    "cache_creation_input_token_cost": 1.25e-7
+  },
   "gpt-6-rosalind": {
     "litellm_provider": "openai",
     "mode": "chat",
@@ -1098,6 +1124,14 @@
     "cache_read_input_token_cost": 5e-8,
     "cache_creation_input_token_cost": 0.00000125
   },
+  "gpt-6.1-terra-healthcare": {
+    "litellm_provider": "openai",
+    "mode": "responses",
+    "input_cost_per_token": 0.000001,
+    "output_cost_per_token": 0.000005,
+    "cache_read_input_token_cost": 5e-8,
+    "cache_creation_input_token_cost": 0.00000125
+  },
   "gpt-6.2-astra": {
     "litellm_provider": "openai",
     "mode": "chat",
@@ -1122,6 +1156,14 @@
     "cache_read_input_token_cost": 4e-7,
     "cache_creation_input_token_cost": 0.00001
   },
+  "gpt-6.2-cyber": {
+    "litellm_provider": "openai",
+    "mode": "responses",
+    "input_cost_per_token": 0.00004,
+    "output_cost_per_token": 0.0002,
+    "cache_read_input_token_cost": 0.000002,
+    "cache_creation_input_token_cost": 0.00005
+  },
   "gpt-6.2-sol": {
     "litellm_provider": "openai",
     "mode": "chat",
@@ -1139,6 +1181,22 @@
     "cache_creation_input_token_cost": 0.0000025
   },
   "gpt-6.3-astra": {
+    "litellm_provider": "openai",
+    "mode": "chat",
+    "input_cost_per_token": 0.000008,
+    "output_cost_per_token": 0.00004,
+    "cache_read_input_token_cost": 4e-7,
+    "cache_creation_input_token_cost": 0.00001
+  },
+  "gpt-6.3-astra-healthcare": {
+    "litellm_provider": "openai",
+    "mode": "responses",
+    "input_cost_per_token": 0.000008,
+    "output_cost_per_token": 0.00004,
+    "cache_read_input_token_cost": 4e-7,
+    "cache_creation_input_token_cost": 0.00001
+  },
+  "gpt-6.3-astra-law": {
     "litellm_provider": "openai",
     "mode": "chat",
     "input_cost_per_token": 0.000008,
