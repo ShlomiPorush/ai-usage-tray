@@ -5,11 +5,21 @@ using costats.Infrastructure.Providers;
 
 namespace costats.App.ViewModels;
 
-/// <summary>One account's redeemable resets, read fresh from the provider.</summary>
 public sealed record ResetBankSnapshot(
     bool RequiresSignIn,
     ResetCreditBank Bank,
-    DateTimeOffset? ResetCreditExpiresAt);
+    DateTimeOffset? ResetCreditExpiresAt)
+{
+    public static ResetBankSnapshot? FromReadingSince(DateTimeOffset earliest, ProviderReading? reading)
+    {
+        if (reading?.AuthenticationState == ProviderAuthenticationState.SignInRequired)
+            return new ResetBankSnapshot(true, ResetCreditBank.Unknown, null);
+        if (reading?.Usage is not { } usage || usage.CapturedAt < earliest)
+            return null;
+        return new ResetBankSnapshot(
+            false, new ResetCreditBank(usage.ResetCreditsAvailable, usage.ResetCredits), usage.ResetCreditExpiresAt);
+    }
+}
 
 /// <summary>
 /// Provider-specific loading, redemption and result wording behind the shared
@@ -107,15 +117,8 @@ public sealed record ResetCreditRow(ResetCredit Credit)
 }
 
 public sealed partial class ResetCreditsViewModel(
-    string accountName, IResetCreditGateway gateway, Func<Task> refreshQuota) : ObservableObject
+    string accountName, IResetCreditGateway gateway, Func<Task<ProviderReading?>> refreshQuota) : ObservableObject
 {
-    /// <summary>Codex convenience wiring, also keeping existing call sites intact.</summary>
-    public ResetCreditsViewModel(
-        string accountName, string codexHome, CodexResetCreditService service, Func<Task> refreshQuota)
-        : this(accountName, new CodexResetCreditGateway(codexHome, service), refreshQuota)
-    {
-    }
-
     public string AccountName { get; } = accountName;
     private ResetCreditBank _bank = ResetCreditBank.Unknown;
 
@@ -168,43 +171,46 @@ public sealed partial class ResetCreditsViewModel(
         finally { IsBusy = false; }
     }
 
-    private async Task<bool> LoadCoreAsync()
+    private async Task LoadCoreAsync()
     {
         var previousId = SelectedCredit?.Credit.Id;
+        ClearBank();
+        ResetBankSnapshot? snapshot;
+        try { snapshot = await gateway.LoadAsync(CancellationToken.None); }
+        catch { snapshot = null; }
+        ShowBank(snapshot);
+        SelectedCredit = Credits.FirstOrDefault(row => row.Credit.Id == previousId);
+    }
+
+    private void ClearBank()
+    {
         _bank = ResetCreditBank.Unknown;
         SelectedCredit = null;
         Credits = [];
         Summary = "Loading resets...";
-        try
+    }
+
+    private void ShowBank(ResetBankSnapshot? snapshot)
+    {
+        if (snapshot is null || snapshot.RequiresSignIn)
         {
-            var snapshot = await gateway.LoadAsync(CancellationToken.None);
-            if (snapshot is null || snapshot.RequiresSignIn)
-            {
-                Summary = snapshot?.RequiresSignIn == true
-                    ? "Sign in to this account again in Settings, then refresh."
-                    : "Could not load resets. Refresh to try again.";
-                return false;
-            }
-            _bank = snapshot.Bank;
-            Credits = (_bank.Credits ?? []).OrderBy(credit => credit.ExpiresAt ?? DateTimeOffset.MaxValue)
-                .ThenBy(credit => credit.GrantedAt).ThenBy(credit => credit.Id, StringComparer.Ordinal)
-                .Select(credit => new ResetCreditRow(credit)).ToArray();
-            Summary = _bank.Credits is null
-                ? "Reset details are unavailable. Refresh to try again."
-                : !_bank.IsComplete
-                ? $"{Credits.Count} of {_bank.AvailableCount} resets loaded. The list is incomplete; refresh to use a reset."
-                : _bank.AvailableCount == 0 ? "No resets available in this account."
-                : $"All {_bank.AvailableCount} resets loaded. Select the one you want to use.";
-            var notice = ResetCreditExpiry.Notice(_bank.Credits, snapshot.ResetCreditExpiresAt, DateTimeOffset.UtcNow);
-            if (notice.Length > 0) Summary += " " + notice;
-            SelectedCredit = Credits.FirstOrDefault(row => row.Credit.Id == previousId);
-            return true;
+            Summary = snapshot?.RequiresSignIn == true
+                ? "Sign in to this account again in Settings, then refresh."
+                : "Could not load resets. Refresh to try again.";
+            return;
         }
-        catch
-        {
-            Summary = "Could not load resets. Refresh to try again.";
-            return false;
-        }
+        _bank = snapshot.Bank;
+        Credits = (_bank.Credits ?? []).OrderBy(credit => credit.ExpiresAt ?? DateTimeOffset.MaxValue)
+            .ThenBy(credit => credit.GrantedAt).ThenBy(credit => credit.Id, StringComparer.Ordinal)
+            .Select(credit => new ResetCreditRow(credit)).ToArray();
+        Summary = _bank.Credits is null
+            ? "Reset details are unavailable. Refresh to try again."
+            : !_bank.IsComplete
+            ? $"{Credits.Count} of {_bank.AvailableCount} resets loaded. The list is incomplete; refresh to use a reset."
+            : _bank.AvailableCount == 0 ? "No resets available in this account."
+            : $"All {_bank.AvailableCount} resets loaded. Select the one you want to use.";
+        var notice = ResetCreditExpiry.Notice(_bank.Credits, snapshot.ResetCreditExpiresAt, DateTimeOffset.UtcNow);
+        if (notice.Length > 0) Summary += " " + notice;
     }
 
     [RelayCommand(CanExecute = nameof(CanReview))]
@@ -229,11 +235,17 @@ public sealed partial class ResetCreditsViewModel(
         try
         {
             var outcome = await gateway.RedeemAsync(creditId, CancellationToken.None);
-            SelectedCredit = null;
-            await LoadCoreAsync();
             Status = gateway.Describe(outcome);
-            try { await refreshQuota(); }
-            catch { Status += " Could not refresh usage. Refresh the widget to check it."; }
+            if (outcome == ResetCreditOutcome.Unavailable) return;
+            var settledAt = DateTimeOffset.UtcNow;
+            ClearBank();
+            var snapshot = ResetBankSnapshot.FromReadingSince(settledAt, await refreshQuota());
+            ShowBank(snapshot);
+            if (outcome == ResetCreditOutcome.Reset && snapshot is null)
+            {
+                Summary = "Reset used. The widget will show the updated usage in a few minutes.";
+                Status = string.Empty;
+            }
         }
         catch
         {

@@ -3,8 +3,10 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using costats.Application.Diagnostics;
 using costats.Core.Pulse;
 using costats.Application.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace costats.Infrastructure.Providers;
 
@@ -148,10 +150,6 @@ public sealed class ClaudeResetService
     }
 }
 
-/// <summary>
-/// Talks to the Anthropic OAuth API for the reset flow: a fresh status read
-/// and the claim call. Tokens stay in memory; nothing is logged or persisted.
-/// </summary>
 public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, IDisposable
 {
     private const string BaseUrl = "https://api.anthropic.com";
@@ -166,10 +164,17 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
     private static partial Regex RequestIdShape();
 
     private readonly HttpClient _httpClient;
+    private readonly ILogger _logger;
 
-    public ClaudeResetCreditClient()
+    public ClaudeResetCreditClient(ILogger<ClaudeResetCreditClient> logger)
+        : this(new HttpClientHandler(), logger)
     {
-        _httpClient = new HttpClient
+    }
+
+    internal ClaudeResetCreditClient(HttpMessageHandler handler, ILogger logger)
+    {
+        _logger = logger;
+        _httpClient = new HttpClient(handler)
         {
             BaseAddress = new Uri(BaseUrl),
             Timeout = TimeSpan.FromSeconds(30)
@@ -194,6 +199,7 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/oauth/usage?cedar_ember=1&skip_spend=1");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AccessToken);
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            LogRefusal("list", configDir, response);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 return new ClaudeResetSnapshot(true, ResetCreditBank.Unknown, null);
@@ -213,8 +219,9 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            LogFailure("list", configDir, exception);
             return null;
         }
     }
@@ -233,7 +240,7 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
             return ResetCreditOutcome.SignInRequired;
         }
 
-        var organizationUuid = await FetchOrganizationUuidAsync(credentials.AccessToken, cancellationToken)
+        var organizationUuid = await FetchOrganizationUuidAsync(configDir, credentials.AccessToken, cancellationToken)
             .ConfigureAwait(false);
         if (organizationUuid is null)
         {
@@ -256,6 +263,7 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
             using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutSource.CancelAfter(ClaimTimeout);
             using var response = await _httpClient.SendAsync(request, timeoutSource.Token).ConfigureAwait(false);
+            LogRefusal("claim", configDir, response);
 
             switch (response.StatusCode)
             {
@@ -276,10 +284,9 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
-            // Includes the claim timeout: the request may or may not have been
-            // processed, so the caller keeps the idempotency key and retries.
+            LogFailure("claim", configDir, exception);
             return ResetCreditOutcome.Unknown;
         }
     }
@@ -313,13 +320,15 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
         }
     }
 
-    private async Task<string?> FetchOrganizationUuidAsync(string accessToken, CancellationToken cancellationToken)
+    private async Task<string?> FetchOrganizationUuidAsync(
+        string configDir, string accessToken, CancellationToken cancellationToken)
     {
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/oauth/profile");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            LogRefusal("profile", configDir, response);
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -332,11 +341,34 @@ public sealed partial class ClaudeResetCreditClient : IClaudeResetCreditClient, 
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            LogFailure("profile", configDir, exception);
             return null;
         }
     }
+
+    private void LogRefusal(string step, string configDir, HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        _logger.LogWarning(
+            "Claude reset {Step} request for {Account} was refused: HTTP {StatusCode}",
+            step,
+            ClaudeOAuthUsageFetcher.DescribeAccount(configDir),
+            (int)response.StatusCode);
+    }
+
+    private void LogFailure(string step, string configDir, Exception exception) =>
+        _logger.LogWarning(
+            "Claude reset {Step} request for {Account} failed: {ErrorKind}: {Error}",
+            step,
+            ClaudeOAuthUsageFetcher.DescribeAccount(configDir),
+            exception.GetType().Name,
+            LogRedaction.Redact(exception.Message));
 
     public void Dispose()
     {

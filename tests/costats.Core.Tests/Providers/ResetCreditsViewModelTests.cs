@@ -1,4 +1,5 @@
 using costats.App.ViewModels;
+using costats.Core.Pulse;
 using costats.Infrastructure.Providers;
 using Xunit;
 
@@ -70,7 +71,11 @@ public sealed class ResetCreditsViewModelTests : IDisposable
         var fake = new ResetClientFake { Pending = new(TaskCreationOptions.RunContinuationsAsynchronously) };
         var refreshes = 0;
         var vm = new ResetCreditsViewModel(
-            "Account B", "account-b", new(fake, fake, _root), () => { refreshes++; return Task.CompletedTask; });
+            "Account B", Gateway(fake), () =>
+            {
+                refreshes++;
+                return Task.FromResult<ProviderReading?>(Reading(DateTimeOffset.UtcNow, [ResetClientFake.Credit("first")]));
+            });
         await vm.RefreshCommand.ExecuteAsync(null);
         vm.SelectedCredit = vm.Credits[1];
         vm.ReviewCommand.Execute(null);
@@ -79,13 +84,13 @@ public sealed class ResetCreditsViewModelTests : IDisposable
         Assert.False(vm.CanInteract);
         Assert.False(vm.RefreshCommand.CanExecute(null));
         Assert.False(vm.ConfirmCommand.CanExecute(null));
-        fake.Snapshot = fake.Snapshot! with { ResetCreditsAvailable = 1, ResetCredits = [ResetClientFake.Credit("first")] };
         fake.Pending.SetResult(ResetCreditOutcome.Reset);
         await confirmation;
         Assert.False(vm.IsBusy);
         Assert.Null(vm.SelectedCredit);
-        Assert.Single(vm.Credits);
+        Assert.Equal("first", Assert.Single(vm.Credits).Credit.Id);
         Assert.Equal(1, refreshes);
+        Assert.Equal(ReadsBeforeRedemption, fake.Reads);
         Assert.Equal("second", Assert.Single(fake.Calls).Credit);
         Assert.Contains("Reset used", vm.Status);
     }
@@ -107,8 +112,114 @@ public sealed class ResetCreditsViewModelTests : IDisposable
         Assert.Empty(fake.Calls);
     }
 
+    public static TheoryData<ProviderReading?> ReadingsFromBeforeTheRedemption => new()
+    {
+        (ProviderReading?)null,
+        Reading(DateTimeOffset.UtcNow.AddMinutes(-1), [ResetClientFake.Credit("second")]),
+        Reading(DateTimeOffset.UtcNow, null) with { Usage = null }
+    };
+
+    [Theory]
+    [MemberData(nameof(ReadingsFromBeforeTheRedemption))]
+    public async Task A_used_reset_is_reported_even_when_the_refresh_after_it_is_refused(ProviderReading? reading)
+    {
+        var fake = new ResetClientFake();
+        var vm = await RedeemSecond(fake, reading);
+        Assert.Equal("Reset used. The widget will show the updated usage in a few minutes.", vm.Summary);
+        Assert.Empty(vm.Status);
+        Assert.Empty(vm.Credits);
+        Assert.False(vm.IsBusy);
+        Assert.Equal(ReadsBeforeRedemption, fake.Reads);
+    }
+
+    [Theory]
+    [InlineData(ResetCreditOutcome.Unknown)]
+    [InlineData(ResetCreditOutcome.NothingToReset)]
+    [InlineData(ResetCreditOutcome.Cooldown)]
+    public async Task An_unused_or_uncertain_reset_is_never_reported_as_used_when_the_refresh_is_refused(
+        ResetCreditOutcome outcome)
+    {
+        var vm = await RedeemSecond(new ResetClientFake { Outcome = outcome }, null);
+        Assert.StartsWith("Could not load resets", vm.Summary);
+        Assert.NotEmpty(vm.Status);
+        Assert.DoesNotContain("Reset used", vm.Summary + vm.Status);
+    }
+
+    [Fact]
+    public async Task The_last_reset_leaves_an_empty_list_after_a_fresh_refresh()
+    {
+        var vm = await RedeemSecond(new ResetClientFake(), Reading(DateTimeOffset.MaxValue, []));
+        Assert.Equal("No resets available in this account.", vm.Summary);
+        Assert.Contains("Reset used", vm.Status);
+    }
+
+    [Fact]
+    public async Task A_sign_in_that_ended_during_the_redemption_is_reported()
+    {
+        var vm = await RedeemSecond(new ResetClientFake(), Reading(DateTimeOffset.UtcNow, null) with
+        {
+            Usage = null,
+            AuthenticationState = ProviderAuthenticationState.SignInRequired
+        });
+        Assert.StartsWith("Sign in to this account again", vm.Summary);
+        Assert.Contains("Reset used", vm.Status);
+    }
+
+    [Fact]
+    public async Task An_account_check_that_fails_before_the_redemption_sends_nothing_more_and_keeps_the_list()
+    {
+        var fake = new ResetClientFake();
+        var refreshes = 0;
+        var vm = new ResetCreditsViewModel("Account B", Gateway(fake), () =>
+        {
+            refreshes++;
+            return Task.FromResult<ProviderReading?>(null);
+        });
+        await vm.RefreshCommand.ExecuteAsync(null);
+        vm.SelectedCredit = vm.Credits[1];
+        vm.ReviewCommand.Execute(null);
+        fake.Snapshot = null;
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        Assert.Empty(fake.Calls);
+        Assert.Equal(0, refreshes);
+        Assert.Equal(2, vm.Credits.Count);
+        Assert.Contains("Nothing was used", vm.Status);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task Missing_reset_details_are_never_shown_as_an_empty_list()
+    {
+        var vm = await RedeemSecond(new ResetClientFake(), Reading(DateTimeOffset.MaxValue, null));
+        Assert.StartsWith("Reset details are unavailable", vm.Summary);
+    }
+
+    private const int ReadsBeforeRedemption = 2;
+
+    private CodexResetCreditGateway Gateway(ResetClientFake fake) =>
+        new("account-b", new CodexResetCreditService(fake, fake, _root));
+
+    private async Task<ResetCreditsViewModel> RedeemSecond(ResetClientFake fake, ProviderReading? readingAfter)
+    {
+        var vm = new ResetCreditsViewModel(
+            "Account B", Gateway(fake), () => Task.FromResult(readingAfter));
+        await vm.RefreshCommand.ExecuteAsync(null);
+        vm.SelectedCredit = vm.Credits.Single(row => row.Credit.Id == "second");
+        vm.ReviewCommand.Execute(null);
+        await vm.ConfirmCommand.ExecuteAsync(null);
+        return vm;
+    }
+
+    private static ProviderReading Reading(DateTimeOffset capturedAt, IReadOnlyList<ResetCredit>? credits) => new(
+        new UsagePulse("codex:account-b", capturedAt, 0, 100, 0, 100, null, null)
+        {
+            ResetCreditsAvailable = credits?.Count ?? 0,
+            ResetCredits = credits
+        },
+        null, null, capturedAt, ReadingConfidence.High, ReadingSource.Api, ProviderAuthenticationState.Authenticated);
+
     private ResetCreditsViewModel Create(ResetClientFake fake) =>
-        new("Account B", "account-b", new(fake, fake, _root), () => Task.CompletedTask);
+        new("Account B", Gateway(fake), () => Task.FromResult<ProviderReading?>(null));
 
     public void Dispose()
     {

@@ -143,7 +143,8 @@ namespace costats.App
                 ? new CodexResetCreditGateway(account.ConfigDir, _resetCredits)
                 : new ClaudeResetCreditGateway(account.ConfigDir, _claudeResets);
             var viewModel = new ResetCreditsViewModel(provider.DisplayName, gateway,
-                () => _orchestrator.RefreshOnceAsync(RefreshTrigger.Silent, CancellationToken.None));
+                async () => (await _orchestrator.RefreshProviderForVerificationAsync(
+                    provider.ProviderId, CancellationToken.None)).Reading);
             _resetCreditsViewModel = viewModel;
             _resetCreditsProviderId = provider.ProviderId;
             ResetCreditsPanel.DataContext = viewModel;

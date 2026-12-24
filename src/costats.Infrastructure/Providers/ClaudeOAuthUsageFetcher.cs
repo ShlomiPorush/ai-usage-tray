@@ -91,12 +91,12 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
     }
 
-    /// <summary>
-    /// The account folder's name, for logs. Never a token, and not the full
-    /// path, which carries the Windows user name.
-    /// </summary>
-    private string AccountLabel =>
-        _configDir is null ? "default" : Path.GetFileName(_configDir.TrimEnd('\\', '/'));
+    private string AccountLabel => DescribeAccount(_configDir);
+
+    internal static string DescribeAccount(string? configDir) =>
+        configDir is null ? "default" : Path.GetFileName(configDir.TrimEnd('\\', '/'));
+
+    private LogLevel RequestFailureLevel => _consecutiveFailures == 0 ? LogLevel.Warning : LogLevel.Debug;
 
     //  Public API
     public async Task<ClaudeOAuthUsageResult?> FetchAsync(CancellationToken cancellationToken)
@@ -210,7 +210,8 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credentials.AccessToken);
 
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            _logger.LogDebug(
+            _logger.Log(
+                response.IsSuccessStatusCode ? LogLevel.Debug : RequestFailureLevel,
                 "Claude usage request for {Account}: HTTP {StatusCode} in {ElapsedMs} ms",
                 AccountLabel,
                 (int)response.StatusCode,
@@ -252,7 +253,8 @@ public sealed class ClaudeOAuthUsageFetcher : IClaudeSubscriptionUsageClient, ID
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(
+            _logger.Log(
+                RequestFailureLevel,
                 "Claude usage request for {Account} failed after {ElapsedMs} ms: {ErrorKind}: {Error}",
                 AccountLabel,
                 stopwatch.ElapsedMilliseconds,
