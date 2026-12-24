@@ -74,6 +74,20 @@ public sealed class ClaudeSubscriptionSourceTests
     }
 
     [Fact]
+    public async Task ReadAsync_reports_an_account_without_resets_as_an_empty_list()
+    {
+        var client = new FakeClaudeSubscriptionUsageClient(new ClaudeOAuthUsageResult(
+            0, null, 0, null, false, null, null, "max", null, DateTimeOffset.UtcNow));
+        var source = new ClaudeSubscriptionSource(new ClaudeAccountProfile("claude-1", "Claude", "/tmp/claude"), client);
+
+        var reading = await source.ReadAsync(CancellationToken.None);
+
+        Assert.Empty(reading.Usage!.ResetCredits!);
+        Assert.Equal(0, reading.Usage.ResetCreditsAvailable);
+        Assert.Null(reading.Usage.ResetCreditExpiresAt);
+    }
+
+    [Fact]
     public async Task ReadAsync_does_not_invent_usage_when_subscription_profile_is_not_connected()
     {
         var source = new ClaudeSubscriptionSource(

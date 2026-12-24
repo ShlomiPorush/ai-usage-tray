@@ -68,13 +68,7 @@ public sealed class SecretLoggingTests : IDisposable
     [Fact]
     public async Task Claude_fetcher_never_logs_its_tokens()
     {
-        var configDir = Path.Combine(_root, "claude-2");
-        Directory.CreateDirectory(configDir);
-        var expiresAt = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeMilliseconds();
-        await File.WriteAllTextAsync(Path.Combine(configDir, ".credentials.json"), $$$"""
-            {"claudeAiOauth":{"accessToken":"{{{ClaudeAccessToken}}}","refreshToken":"{{{ClaudeRefreshToken}}}","expiresAt":{{{expiresAt}}}}}
-            """);
-
+        var configDir = await WriteClaudeAccountAsync("claude-2");
         var logger = new CapturingLogger();
         var authorizationSeen = false;
         var calls = 0;
@@ -108,6 +102,93 @@ public sealed class SecretLoggingTests : IDisposable
         Assert.Contains("HttpRequestException", logger.AllText, StringComparison.Ordinal);
         Assert.DoesNotContain(_root, logger.AllText, StringComparison.OrdinalIgnoreCase);
         AssertNoSecrets(logger.AllText, ClaudeAccessToken, ClaudeRefreshToken);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "HTTP 429")]
+    [InlineData(null, "HttpRequestException")]
+    public async Task Claude_reset_client_warns_why_a_request_failed_without_its_tokens(
+        HttpStatusCode? status, string expectedReason)
+    {
+        var configDir = await WriteClaudeAccountAsync("claude-3");
+        var logger = new CapturingLogger();
+        using var client = new ClaudeResetCreditClient(RefuseClaudeRequests(status), logger);
+
+        Assert.Null(await client.FetchAsync(configDir, CancellationToken.None));
+        Assert.Equal(
+            ResetCreditOutcome.Unavailable,
+            await client.ClaimAsync(configDir, "grant-a", "request-a", CancellationToken.None));
+
+        Assert.Equal(2, logger.Entries.Count);
+        Assert.All(logger.Entries, entry =>
+        {
+            Assert.Equal(LogLevel.Warning, entry.Level);
+            Assert.Contains(expectedReason, entry.Text, StringComparison.Ordinal);
+            Assert.Contains("claude-3", entry.Text, StringComparison.Ordinal);
+        });
+        Assert.DoesNotContain(_root, logger.AllText, StringComparison.OrdinalIgnoreCase);
+        AssertNoSecrets(logger.AllText, ClaudeAccessToken, ClaudeRefreshToken);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "HTTP 429")]
+    [InlineData(null, "HttpRequestException")]
+    public async Task Claude_fetcher_warns_when_a_working_account_starts_failing(
+        HttpStatusCode? status, string expectedReason)
+    {
+        var configDir = await WriteClaudeAccountAsync("claude-4");
+        var logger = new CapturingLogger();
+        using var fetcher = new ClaudeOAuthUsageFetcher(configDir, RefuseClaudeRequests(status), logger);
+
+        await fetcher.FetchAsync(CancellationToken.None);
+
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains(expectedReason, warning.Text, StringComparison.Ordinal);
+        AssertNoSecrets(logger.AllText, ClaudeAccessToken, ClaudeRefreshToken);
+    }
+
+    [Fact]
+    public async Task Claude_reset_client_warns_when_the_claim_itself_is_refused()
+    {
+        var configDir = await WriteClaudeAccountAsync("claude-5");
+        var logger = new CapturingLogger();
+        using var client = new ClaudeResetCreditClient(new FakeHandler(request =>
+            request.Method == HttpMethod.Get
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        {"account":{"email":"person@example.com"},"organization":{"uuid":"org-1","organization_type":"claude_max"}}
+                        """)
+                }
+                : new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent($"limited {ClaudeAccessToken}")
+                }), logger);
+
+        Assert.Equal(
+            ResetCreditOutcome.Cooldown,
+            await client.ClaimAsync(configDir, "grant-a", "request-a", CancellationToken.None));
+
+        var warning = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Contains("claim", warning.Text, StringComparison.Ordinal);
+        Assert.Contains("HTTP 429", warning.Text, StringComparison.Ordinal);
+        AssertNoSecrets(logger.AllText, ClaudeAccessToken, ClaudeRefreshToken);
+    }
+
+    private static FakeHandler RefuseClaudeRequests(HttpStatusCode? status) => new(_ => status is { } code
+        ? new HttpResponseMessage(code) { Content = new StringContent($"limited {ClaudeAccessToken}") }
+        : throw new HttpRequestException($"connection reset while sending Bearer {ClaudeAccessToken}"));
+
+    private async Task<string> WriteClaudeAccountAsync(string folder)
+    {
+        var configDir = Path.Combine(_root, folder);
+        Directory.CreateDirectory(configDir);
+        var expiresAt = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeMilliseconds();
+        await File.WriteAllTextAsync(Path.Combine(configDir, ".credentials.json"), $$$"""
+            {"claudeAiOauth":{"accessToken":"{{{ClaudeAccessToken}}}","refreshToken":"{{{ClaudeRefreshToken}}}","expiresAt":{{{expiresAt}}}}}
+            """);
+        return configDir;
     }
 
     [Fact]
