@@ -49,6 +49,7 @@ public sealed class SettingsTransferTests
             nameof(AppSettings.DarkPalette),
             nameof(AppSettings.PrimaryAccountId),
             nameof(AppSettings.RemoteViewEnabled),
+            nameof(AppSettings.RemoteViewHiddenProviderIds),
             nameof(AppSettings.RemoteViewUploadUrl),
             nameof(AppSettings.RemoteViewPageUrl),
             nameof(AppSettings.RemoteViewShareUsage),
@@ -61,6 +62,7 @@ public sealed class SettingsTransferTests
             nameof(AppSettings.RemoteUsageLastSeq),
             nameof(AppSettings.RemoteUsagePendingDeletes),
             nameof(AppSettings.OnboardingState),
+            nameof(AppSettings.ApiOrganizations),
             nameof(AppSettings.FloatingPanelWidth),
             nameof(AppSettings.FloatingPanelHeight),
             nameof(AppSettings.LegacyKeepWidgetOpen),
@@ -402,6 +404,7 @@ public sealed class SettingsTransferTests
         Assert.True(target.ShowFloatingStatusPanel);
         Assert.Equal("top-left", target.FloatingPanelPosition);
         Assert.False(target.IsFloatingPanelProviderVisible("codex:codex-1"));
+        Assert.False(target.IsShownInRemoteView("codex:codex-1"));
         Assert.True(target.SessionActivationScheduleEnabled);
         Assert.Equal(7, target.SessionActivationScheduleStartHour);
         Assert.Equal(19, target.SessionActivationScheduleEndHour);
@@ -490,6 +493,7 @@ public sealed class SettingsTransferTests
         };
         settings.SetUsageAlertRule("claude:claude-1", enabled: true, thresholdPercent: 75);
         settings.SetFloatingPanelProviderVisible("codex:codex-1", visible: false);
+        settings.SetShownInRemoteView("codex:codex-1", shown: false);
         return settings;
     }
 }

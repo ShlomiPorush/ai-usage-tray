@@ -323,13 +323,13 @@ static class UsageWindowChecks
 
         // No log folder exists at all, as when every account is only used in a chat app.
         var viewModel = LoadEmpty(new ScriptedAnalytics(), UsageReport.Empty);
-        Check(viewModel.StatusText.StartsWith("No Claude Code or Codex logs were found", StringComparison.Ordinal) &&
+        Check(viewModel.StatusText.StartsWith("No Claude Code, Codex or Antigravity logs were found", StringComparison.Ordinal) &&
                 viewModel.StatusText.Contains("claude.ai", StringComparison.Ordinal),
             $"Missing log folders must be named as the reason, got '{viewModel.StatusText}'");
 
         // Folders exist but hold no usage.
         viewModel = LoadEmpty(new ScriptedAnalytics(), scanned);
-        Check(viewModel.StatusText.StartsWith("The local Claude Code and Codex logs hold no usage yet.", StringComparison.Ordinal),
+        Check(viewModel.StatusText.StartsWith("The local Claude Code, Codex and Antigravity logs hold no usage yet.", StringComparison.Ordinal),
             $"Logs without usage must say so, got '{viewModel.StatusText}'");
 
         // Usage exists, just not in the 30 days on screen.
@@ -819,7 +819,7 @@ static class UsageWindowChecks
         var resources = System.Windows.Application.Current.Resources.MergedDictionaries;
         resources.Add(new ResourceDictionary { Source = new Uri("/AIUsageTray;component/Themes/Controls.xaml", UriKind.Relative) });
 
-        foreach (var theme in new[] { "Dark", "Light" })
+        foreach (var theme in new[] { "DarkNeutralCharcoal", "Light" })
         {
             var themeDictionary = new ResourceDictionary
             {

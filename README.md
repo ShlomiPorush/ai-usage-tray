@@ -5,6 +5,7 @@ A lightweight Windows tray app that shows, behind **one icon**, the live quota o
 - **Any number of Claude subscriptions** (5-hour and weekly windows), each via its own local OAuth profile
 - **Any number of OpenAI / ChatGPT Codex accounts**, each with its own `CODEX_HOME`
 - **Z.AI / GLM** coding plan (optional, API key)
+- **OpenAI API** organizations: spend this month, by API key, against an optional budget (optional, Admin key)
 - **GitHub Copilot** (optional, experimental, personal access token)
 - **Google Antigravity** (optional, through the official `agy` CLI; see [docs/ANTIGRAVITY.md](docs/ANTIGRAVITY.md))
 
@@ -77,7 +78,7 @@ Settings, logs and caches are stored in `%LOCALAPPDATA%\AIUsageTray` (for exampl
 
 **Debug logging** (Settings > General, off by default) writes a detailed log of everything the app does to `%LOCALAPPDATA%\AIUsageTray\logs\debug\`, next to the normal log, to help find a problem. It takes effect immediately, turns itself off after 7 days, and the debug log is deleted when it turns off. It never contains tokens, API keys or the remote view link, and it is not part of a settings export.
 
-The export file (`ai-usage-tray-settings.json`) carries the same settings minus everything tied to one machine or secret: the Z.AI keys and Copilot token, the remote view write id, onboarding state and the floating panel size. Importing keeps those values as they are on the target computer; if remote view is on and the target has no link yet, a new one is created. Account folders that do not exist after the move are still imported and listed, so you can sign in with **Relogin** or pick the right folder with **Edit**.
+The export file (`ai-usage-tray-settings.json`) carries the same settings minus everything tied to one machine or secret: the Z.AI keys and Copilot token, OpenAI API organizations, the remote view write id, onboarding state and the floating panel size. Importing keeps those values as they are on the target computer; if remote view is on and the target has no link yet, a new one is created. Account folders that do not exist after the move are still imported and listed, so you can sign in with **Relogin** or pick the right folder with **Edit**.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -121,7 +122,7 @@ Pick a range (past 24 hours, 7, 30 or 90 days), filter by account, and read the 
 ```
 
 ## Remote view (phone / web)
-Optional and off by default. Enable it in Settings → Remote view and press **Copy link**: that's the whole setup. After each refresh the app uploads a small snapshot (provider, account nickname, plan, usage percentages and reset times; never tokens or folder paths) to the built-in relay. A private write id authorises uploads, while the share link carries a one-way derived read id that cannot overwrite data. Anyone with the link can view the data. Entries expire server-side after 7 days without updates, so data from uninstalled apps cleans itself up. The built-in relay runs at [ai.yaaps.net](https://ai.yaaps.net), and the page can be installed as an app (PWA) straight from the browser.
+Optional and off by default. Enable it in Settings → Remote view and press **Copy link**: that's the whole setup. After each refresh the app uploads a small snapshot (provider, account nickname, plan, usage percentages and reset times, and for OpenAI API organizations the spend with key and project names; never tokens or folder paths) to the built-in relay. A private write id authorises uploads, while the share link carries a one-way derived read id that cannot overwrite data. Anyone with the link can view the data. Entries expire server-side after 7 days without updates, so data from uninstalled apps cleans itself up. The built-in relay runs at [ai.yaaps.net](https://ai.yaaps.net), and the page can be installed as an app (PWA) straight from the browser.
 
 Live demo: [https://ai.yaaps.net/?id=demo](https://ai.yaaps.net/?id=demo) (sample data, no account needed).
 
@@ -131,6 +132,7 @@ Self-hosting is optional: pull the published SQLite-backed container from GitHub
 - **OpenAI / Codex**: the official local `codex app-server` JSON-RPC method `account/rateLimits/read`, one short-lived process per account. The app never reads or copies account tokens; Codex owns authentication and refresh.
 - **Claude**: Anthropic's OAuth usage endpoint using the isolated profile's token. This is not a documented public API and may change.
 - **Z.AI**: `api.z.ai` usage endpoints with a Bearer token.
+- **OpenAI API**: `api.openai.com` organization costs, projects and key names, read-only, with an organization Admin key.
 - **Copilot**: unofficial GitHub endpoint; token stored in Windows Credential Manager.
 - **Google Antigravity**: the official `agy` CLI, asked for its quota with `agy -p /usage` at most once per the interval you choose. No token is read and the `agy` settings are not changed. When remote view is on, Antigravity is published like the other accounts: quota only, never an email. Details in [docs/ANTIGRAVITY.md](docs/ANTIGRAVITY.md).
 - **Optional window activation**: the app uses each provider's official CLI/profile only after you opt in. Codex starts through an isolated read-only prompt with web and shell tools disabled; Claude and GLM receive a minimal prompt. The schedule controls when these starts may happen.

@@ -11,6 +11,20 @@ function resolvePercentMode(storedMode, remoteDisplayMode) {
   return remoteDisplayMode === "remaining" ? "left" : "used";
 }
 
+function formatUsd(usd) {
+  var value = Number(usd.toFixed(8));
+  if (value > 0 && value < 0.01) return "<$0.01";
+  var cents = Math.round(Number((value * 100).toFixed(6)));
+  return "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function spendSummary(spend, percentMode) {
+  if (typeof spend.budgetUsd !== "number") return formatUsd(spend.usedUsd) + " used this month";
+  return percentMode === "left"
+    ? formatUsd(Math.max(0, spend.budgetUsd - spend.usedUsd)) + " of " + formatUsd(spend.budgetUsd) + " remaining this month"
+    : formatUsd(spend.usedUsd) + " of " + formatUsd(spend.budgetUsd) + " used this month";
+}
+
 function hasEnabledAlertAccounts(data) {
   return Array.isArray(data && data.accounts) && data.accounts.some(function (account) {
     return account && account.alert && account.alert.enabled === true;
@@ -104,7 +118,10 @@ function parseAlertThreshold(text) {
 function alertPanelRows(accounts, preferences, mode) {
   var rules = preferences && preferences.accounts ? preferences.accounts : {};
   return (Array.isArray(accounts) ? accounts : [])
-    .filter(function (account) { return account && typeof account.id === "string" && account.id; })
+    .filter(function (account) {
+      return account && typeof account.id === "string" && account.id &&
+        !(account.provider === "openai-api" && !account.alert);
+    })
     .slice(0, MAX_ALERT_ACCOUNTS)
     .map(function (account) {
       var key = account.id.toLowerCase();
@@ -354,6 +371,8 @@ if (typeof module !== "undefined" && module.exports) {
     resolveDeviceAlertControl: resolveDeviceAlertControl,
     parseAlertThreshold: parseAlertThreshold,
     resolvePercentMode: resolvePercentMode,
+    formatUsd: formatUsd,
+    spendSummary: spendSummary,
     hasEnabledAlertAccounts: hasEnabledAlertAccounts,
     resolveNotificationControl: resolveNotificationControl
   };
@@ -499,7 +518,7 @@ if (typeof module !== "undefined" && module.exports) {
     var definition = PROVIDER_ICONS[key];
     if (!definition) {
       icon.classList.add("is-monogram");
-      icon.textContent = key === "zai" ? "Z" : (key.charAt(0).toUpperCase() || "?");
+      icon.textContent = key === "zai" ? "Z" : key === "openai-api" ? "$" : (key.charAt(0).toUpperCase() || "?");
       return icon;
     }
 
@@ -2182,7 +2201,14 @@ if (typeof module !== "undefined" && module.exports) {
     var resets = renderResetCredits(account.resetCredits, now, account);
     if (resets) card.appendChild(resets);
 
+    var spend = account.spend && typeof account.spend.usedUsd === "number" ? account.spend : null;
+    if (spend) card.appendChild(el("p", "spend-line", spendSummary(spend, percentMode)));
+
     var rows = windowsOf(account);
+    if (rows.length === 0 && spend) {
+      card.appendChild(renderSpendBreakdown(account.id, spend));
+      return card;
+    }
     if (rows.length === 0) {
       card.appendChild(el("p", "card-empty", "No usage windows reported."));
       return card;
@@ -2195,7 +2221,41 @@ if (typeof module !== "undefined" && module.exports) {
       }
     });
     card.appendChild(meters);
+    if (spend) card.appendChild(renderSpendBreakdown(account.id, spend));
     return card;
+  }
+
+  var openBreakdowns = new Set();
+
+  function renderSpendBreakdown(accountId, spend) {
+    if (!Array.isArray(spend.byKey)) {
+      return el("p", "spend-note", "The breakdown by API key is not available right now.");
+    }
+    var rows = spend.byKey.map(function (key) {
+      return { name: key.name, project: key.project, usedUsd: key.usedUsd };
+    });
+    if (spend.moreKeys) rows.push({ name: spend.moreKeys.count + " more", usedUsd: spend.moreKeys.usedUsd });
+    if (rows.length === 0) return document.createDocumentFragment();
+
+    var details = el("details", "spend-breakdown");
+    details.open = openBreakdowns.has(accountId);
+    details.addEventListener("toggle", function () {
+      if (details.open) openBreakdowns.add(accountId);
+      else openBreakdowns.delete(accountId);
+    });
+    details.appendChild(el("summary", null, "Used by API key"));
+    var list = el("ul", "spend-keys");
+    rows.forEach(function (row) {
+      var item = el("li", "spend-key");
+      var label = el("div", "spend-key-label");
+      label.appendChild(el("span", "spend-key-name", row.name));
+      if (row.project) label.appendChild(el("span", "spend-key-project", row.project));
+      item.appendChild(label);
+      item.appendChild(el("span", "spend-key-amount", formatUsd(row.usedUsd)));
+      list.appendChild(item);
+    });
+    details.appendChild(list);
+    return details;
   }
 
   var resetDialog = null;

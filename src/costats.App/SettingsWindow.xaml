@@ -784,7 +784,8 @@
                                         <ItemsControl ItemsSource="{Binding ProviderRows}" Focusable="False">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Grid Margin="0,0,0,8">
+                                                    <Grid Margin="0,0,0,8"
+                                                          Visibility="{Binding HasUsageAlerts, Converter={x:Static local:BoolToVisibilityConverter.Instance}}">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
@@ -905,6 +906,33 @@
                                     </CheckBox>
                                     <TextBlock Text="{Binding RemoteUsageStatus}" Style="{StaticResource SettingWarning}" Margin="0,8,0,0"
                                                Visibility="{Binding RemoteUsageStatus, Converter={x:Static local:StringToVisibilityConverter.Instance}}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SettingsCard}"
+                                    Visibility="{Binding RemoteViewEnabled, Converter={x:Static local:BoolToVisibilityConverter.Instance}}">
+                                <StackPanel>
+                                    <TextBlock Text="Accounts shown" Style="{StaticResource SettingLabel}" Margin="0,0,0,10" />
+                                    <ItemsControl x:Name="RemoteViewAccountList" ItemsSource="{Binding ProviderRows}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox IsChecked="{Binding IsShownInRemoteView, Mode=OneWay}"
+                                                          IsEnabled="{Binding CanChangeRemoteViewSelection}"
+                                                          Command="{Binding DataContext.ToggleRemoteViewAccountCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          CommandParameter="{Binding}" Style="{StaticResource SettingsCheckBox}" Margin="0,0,0,8"
+                                                          AutomationProperties.Name="{Binding Name}">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                        <TextBlock Text="{Binding KindLabel, StringFormat='  {0}'}" FontSize="12.5"
+                                                                   Foreground="{DynamicResource TextFaintBrush}" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </CheckBox>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="New accounts are shown automatically. At least one account must remain selected. The Usage tab still includes every account."
+                                               Style="{StaticResource SettingDescription}" Margin="0,4,0,0" />
                                 </StackPanel>
                             </Border>
 

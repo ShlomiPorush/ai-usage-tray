@@ -163,6 +163,7 @@ class Program
         Check(((UniformGrid)invalid.FindName("StatusRowsPanel")).Columns == 2,
             "Invalid saved dimensions and an initial empty state must recover to the default layout");
         invalid.Close();
+        ApiOrganizationChecks.Run(OutputPath);
         UsageWindowChecks.Run(OutputPath);
         Console.WriteLine("PASS: two-column default, narrow/wide reflow, refresh stability, native resize hit targets, close-button hit test, account-change auto-size, user-size latch and persistence, empty state, saved dimensions.");
     }

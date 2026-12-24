@@ -2,7 +2,7 @@
 
 This guide covers app version 2.0.0.
 
-AI Usage Tray shows one system-tray icon for any number of accounts: Claude subscriptions, OpenAI/ChatGPT Codex accounts, and optionally Z.AI / GLM and GitHub Copilot. Each Claude or Codex account points at its own local profile folder, so several accounts of the same provider can be monitored side by side.
+AI Usage Tray shows one system-tray icon for any number of accounts: Claude subscriptions, OpenAI/ChatGPT Codex accounts, and optionally Z.AI / GLM, GitHub Copilot and OpenAI API organizations. Each Claude or Codex account points at its own local profile folder, so several accounts of the same provider can be monitored side by side.
 
 On a fresh install the app monitors the standard `~/.claude` (Claude Code login) and `~/.codex` (Codex CLI login) profiles. If you already use both tools, it shows data with no setup at all. Everything else is done in Settings (right-click the tray icon and choose **Settings...**).
 
@@ -76,10 +76,11 @@ Right-click the tray icon and choose **Settings...**. The **ACCOUNTS** section i
 - **Edit**: reopens the add/edit dialog prefilled for that row, so you can change the display name, the profile folder, or replace a stored key/token.
 - **✕**: removes the account.
 
-**+ Add account** opens the dialog. Pick the provider first (**Claude**, **OpenAI Codex**, **Z.AI / GLM** or **GitHub Copilot**); only the fields that provider needs are shown:
+**+ Add account** opens the dialog. Pick the provider first (**Claude**, **OpenAI Codex**, **Z.AI / GLM**, **GitHub Copilot** or **OpenAI API**); only the fields that provider needs are shown:
 
 - Claude / Codex: a display name (up to 24 characters) and the profile folder, with a **...** button that opens a folder picker. The folder defaults to `~/.claude` or `~/.codex`.
 - Z.AI / GLM: a display name and the coding-plan API key from `z.ai/manage-apikey`.
+- OpenAI API: a display name, an organization Admin key with read-only access, and an optional monthly budget in US dollars. Only an organization owner can create the key. The card shows the spend of the current month (UTC) and the spend of each API key.
 - GitHub Copilot: a classic personal access token with the `copilot` and `read:user` scopes.
 
 All changes are saved to `settings.json` and applied immediately, with a refresh triggered right away. No restart is needed. A **Restart app** button is available at the bottom of Settings if you ever want one anyway.

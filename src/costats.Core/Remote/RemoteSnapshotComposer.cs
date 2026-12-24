@@ -47,6 +47,23 @@ public sealed record RemoteResetCredit(string ResetType, string? Title, string? 
 public sealed record RemoteResetCredits(long Available, DateTimeOffset? ExpiresAt,
     IReadOnlyList<RemoteResetCredit>? Credits = null, bool DetailsComplete = false);
 
+public sealed record RemoteSpend(
+    decimal UsedUsd,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    decimal? BudgetUsd,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<RemoteKeySpend>? ByKey,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RemoteMoreKeys? MoreKeys = null);
+
+public sealed record RemoteKeySpend(
+    string Name,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Project,
+    decimal UsedUsd);
+
+public sealed record RemoteMoreKeys(int Count, decimal UsedUsd);
+
 /// <summary>One account in the published snapshot.</summary>
 public sealed record RemoteAccountSnapshot(
     string Id,
@@ -60,7 +77,9 @@ public sealed record RemoteAccountSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     RemoteResetCredits? ResetCredits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    RemoteAlertSettings? Alert = null);
+    RemoteAlertSettings? Alert = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RemoteSpend? Spend = null);
 
 /// <summary>
 /// Whether this machine shares its usage report, published with every
@@ -94,7 +113,6 @@ public static class RemoteSnapshotComposer
     /// <summary>Payload schema version; bump when the JSON contract changes.</summary>
     public const int SchemaVersion = 2;
 
-    public const string SessionLabel = "Session";
     public const string WeeklyLabel = "Weekly";
     public const string UsedDisplayMode = "used";
     public const string RemainingDisplayMode = "remaining";
@@ -126,7 +144,7 @@ public static class RemoteSnapshotComposer
             if (usage.SessionUsed is { } sessionUsed)
             {
                 windows.Add(new RemoteWindowSnapshot(
-                    SessionLabel,
+                    usage.SessionLabel,
                     ClampPercent(sessionUsed),
                     usage.SessionWindow?.ResetsAt,
                     Severity: SeverityText(usage.SessionSeverity)));
@@ -163,8 +181,36 @@ public static class RemoteSnapshotComposer
             windows,
             entry.Usage?.IsBlocked ?? false,
             ResetCreditsOf(entry.Usage),
-            NormalizeAlert(entry.Alert));
+            NormalizeAlert(entry.Alert),
+            SpendOf(entry.Usage?.Spend));
     }
+
+    public static RemoteSnapshot WithListedKeys(RemoteSnapshot snapshot, int maximumPerAccount) => snapshot with
+    {
+        Accounts = snapshot.Accounts
+            .Select(account => account.Spend is { ByKey: { } keys } spend && keys.Count > maximumPerAccount
+                ? account with
+                {
+                    Spend = spend with
+                    {
+                        ByKey = keys.Take(maximumPerAccount).ToList(),
+                        MoreKeys = new RemoteMoreKeys(
+                            keys.Count - maximumPerAccount,
+                            keys.Skip(maximumPerAccount).Sum(key => key.UsedUsd))
+                    }
+                }
+                : account)
+            .ToList()
+    };
+
+    private static RemoteSpend? SpendOf(MonthlySpend? spend) => spend is null
+        ? null
+        : new RemoteSpend(
+            spend.AmountUsd,
+            spend.BudgetUsd,
+            spend.ByKey is { } byKey
+                ? SpendText.Lines(byKey).Select(line => new RemoteKeySpend(line.Name, line.Project, line.AmountUsd)).ToList()
+                : null);
 
     private static RemoteAlertSettings? NormalizeAlert(RemoteAlertSettings? alert) =>
         alert is null
@@ -188,7 +234,7 @@ public static class RemoteSnapshotComposer
             : null;
 
     private static string WindowLabelFor(string group) =>
-        group.Contains("week", StringComparison.OrdinalIgnoreCase) ? WeeklyLabel : SessionLabel;
+        group.Contains("week", StringComparison.OrdinalIgnoreCase) ? WeeklyLabel : "Session";
 
     private static string? SeverityText(QuotaSeverity? severity) => severity switch
     {

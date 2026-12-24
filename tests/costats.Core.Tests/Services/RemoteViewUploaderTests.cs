@@ -201,6 +201,116 @@ public sealed class RemoteViewUploaderTests
     }
 
     [Fact]
+    public void An_account_left_out_of_the_remote_view_is_not_published_not_even_as_the_primary_account()
+    {
+        var (uploader, settings, _) = Uploader();
+        using var _ = uploader;
+        settings.AntigravityEnabled = true;
+        settings.PrimaryAccountId = "antigravity";
+        settings.SetShownInRemoteView("antigravity", shown: false);
+
+        var snapshot = uploader.PrepareSnapshotUpload(StateWithAntigravity(), DateTimeOffset.UtcNow).Snapshot;
+
+        Assert.Equal(["claude:claude-1"], snapshot.Accounts.Select(account => account.Id));
+        Assert.Null(snapshot.Primary);
+        Assert.DoesNotContain("antigravity", Serialize(snapshot), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_queued_snapshot_drops_an_account_left_out_before_it_was_sent()
+    {
+        var (uploader, settings, bodies, _) = RecordingUploader();
+        using var _ = uploader;
+        settings.AntigravityEnabled = true;
+
+        var upload = uploader.PrepareSnapshotUpload(StateWithAntigravity(), DateTimeOffset.UtcNow);
+        settings.SetShownInRemoteView("antigravity", shown: false);
+        await uploader.EnqueueSnapshotUpload(upload);
+
+        var body = Assert.Single(bodies);
+        Assert.DoesNotContain("antigravity", body, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("claude:claude-1", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void When_the_only_shown_account_is_gone_the_left_out_accounts_stay_out()
+    {
+        var (uploader, settings, _) = Uploader();
+        using var _ = uploader;
+        settings.AntigravityEnabled = false;
+        settings.SetShownInRemoteView("claude:claude-1", shown: false);
+
+        var snapshot = uploader.PrepareSnapshotUpload(StateWithAntigravity(), DateTimeOffset.UtcNow).Snapshot;
+
+        Assert.Empty(snapshot.Accounts);
+    }
+
+    [Fact]
+    public void Accounts_changed_while_the_remote_view_was_off_are_published_only_after_the_refresh()
+    {
+        var (uploader, settings, _) = Uploader();
+        using var _ = uploader;
+
+        settings.RemoteViewEnabled = false;
+        uploader.HoldUnpublishedAccountsUntilRefreshed();
+        settings.RemoteViewEnabled = true;
+        Assert.Empty(uploader.PrepareSnapshotUpload(State(), DateTimeOffset.UtcNow).Snapshot.Accounts);
+
+        uploader.ReleaseRefreshedAccounts();
+        Assert.Single(uploader.PrepareSnapshotUpload(State(), DateTimeOffset.UtcNow).Snapshot.Accounts);
+    }
+
+    [Fact]
+    public void A_hidden_account_that_changed_is_published_only_after_every_pending_refresh()
+    {
+        var (uploader, settings, _) = Uploader();
+        using var _ = uploader;
+        settings.RemoteViewEnabled = true;
+        settings.AntigravityEnabled = true;
+        settings.SetShownInRemoteView("antigravity", shown: false);
+
+        string[] Published() => uploader
+            .PrepareSnapshotUpload(StateWithAntigravity(), DateTimeOffset.UtcNow)
+            .Snapshot.Accounts.Select(account => account.Id).Order(StringComparer.Ordinal).ToArray();
+
+        uploader.HoldUnpublishedAccountsUntilRefreshed();
+        settings.SetShownInRemoteView("antigravity", shown: true);
+        uploader.HoldUnpublishedAccountsUntilRefreshed();
+        Assert.Equal(["claude:claude-1"], Published());
+
+        uploader.ReleaseRefreshedAccounts();
+        Assert.Equal(["claude:claude-1"], Published());
+
+        uploader.ReleaseRefreshedAccounts();
+        Assert.Equal(["antigravity", "claude:claude-1"], Published());
+    }
+
+    [Fact]
+    public async Task A_long_breakdown_is_shortened_until_the_relay_accepts_the_snapshot()
+    {
+        var (uploader, _, bodies, _) = RecordingUploader();
+        using var _ = uploader;
+        var month = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var keys = Enumerable.Range(1, 300).Select(index => new ApiKeySpend($"מפתח {index}", "aaaa", "פרויקט", 1)).ToList();
+        var usage = new MonthlySpend(300, 1000, month, month.AddMonths(1), keys).ToUsagePulse("openai-api:one", month);
+        var small = usage with { Spend = usage.Spend! with { ByKey = keys.Take(3).ToList() } };
+
+        foreach (var pulse in new[] { small, usage })
+        {
+            var reading = new ProviderReading(pulse, null, null, month, ReadingConfidence.High, ReadingSource.Api);
+            var state = new PulseState(new Dictionary<string, ProviderReading> { ["openai-api:one"] = reading }, month, [], false, RefreshTrigger.Scheduled);
+            await uploader.EnqueueSnapshotUpload(uploader.PrepareSnapshotUpload(state, month));
+        }
+
+        var spends = bodies.Select(body => System.Text.Json.Nodes.JsonNode.Parse(body)!["accounts"]![0]!["spend"]!).ToList();
+        Assert.Equal(3, spends[0]["byKey"]!.AsArray().Count);
+        Assert.Null(spends[0]["moreKeys"]);
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(bodies[1]) <= 16 * 1024);
+        Assert.Equal(20, spends[1]["byKey"]!.AsArray().Count);
+        Assert.Equal((280, 280m), ((int)spends[1]["moreKeys"]!["count"]!, (decimal)spends[1]["moreKeys"]!["usedUsd"]!));
+    }
+
+    [Fact]
     public void A_published_primary_account_is_still_named()
     {
         var (uploader, settings, _) = Uploader();
@@ -360,7 +470,8 @@ public sealed class RemoteViewUploaderTests
     private static IEnumerable<ISignalSource> Sources() =>
     [
         new FakeSource(new ProviderProfile("claude:claude-1", "Claude", "#000000")),
-        new FakeSource(new ProviderProfile("antigravity", "Antigravity", "#4285F4"))
+        new FakeSource(new ProviderProfile("antigravity", "Antigravity", "#4285F4")),
+        new FakeSource(new ProviderProfile("openai-api:one", "OpenAI", "#10A37F"))
     ];
 
     private sealed class FakeSource(ProviderProfile profile) : ISignalSource

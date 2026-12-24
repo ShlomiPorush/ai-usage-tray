@@ -88,6 +88,22 @@ public sealed partial class ProviderPulseViewModel : ObservableObject
     [ObservableProperty]
     private bool sessionPaceOnTop;
 
+    [ObservableProperty]
+    private string sessionLabel = "Session";
+
+    [ObservableProperty]
+    private bool hasSpend;
+
+    [ObservableProperty]
+    private IReadOnlyList<ApiKeySpendRow> spendRows = [];
+
+    [ObservableProperty]
+    private bool isSpendBreakdownMissing;
+
+    public bool HasSpendBreakdown => SpendRows.Count > 0 || IsSpendBreakdownMissing;
+
+    public bool ShowStatusLine => HasSpend || (!HasSessionData && !HasWeekData);
+
     // Weekly metrics
     [ObservableProperty]
     private bool hasWeekData;
@@ -235,6 +251,8 @@ public sealed partial class ProviderPulseViewModel : ObservableObject
         PopulateScopedLimits(vm, reading, showRemainingPercentages, isDark);
         PopulateResetCredits(vm, reading);
 
+        PopulateSpend(vm, reading, showRemainingPercentages);
+
         // Status stays usage-based even when the visible bars show capacity left.
         var sessionPercent = CalculateUsedPercent(
             reading.Usage?.SessionUsed,
@@ -245,6 +263,12 @@ public sealed partial class ProviderPulseViewModel : ObservableObject
         var worstPercent = Math.Max(sessionPercent, weekPercent);
         vm.OverallStatusColor = GetUtilizationColor(worstPercent);
         vm.OverallStatusText = GetStatusText(worstPercent);
+
+        if (reading.Usage is { Spend.BudgetUsd: null, Spend: not null })
+        {
+            vm.OverallStatusColor = "#64748B";
+            vm.OverallStatusText = string.Empty;
+        }
 
         if (reading.Usage is null)
         {
@@ -272,6 +296,21 @@ public sealed partial class ProviderPulseViewModel : ObservableObject
         return vm;
     }
 
+    private static void PopulateSpend(ProviderPulseViewModel vm, ProviderReading reading, bool showRemaining)
+    {
+        if (reading.Usage?.Spend is not { } spend)
+        {
+            return;
+        }
+
+        vm.HasSpend = true;
+        vm.StatusSummary = SpendText.Summary(spend, showRemaining);
+        vm.IsSpendBreakdownMissing = spend.ByKey is null;
+        vm.SpendRows = SpendText.Lines(spend.ByKey ?? [])
+            .Select(line => new ApiKeySpendRow(line.Name, line.Project ?? string.Empty, SpendText.Amount(line.AmountUsd)))
+            .ToList();
+    }
+
     private static void PopulateSessionMetrics(
         ProviderPulseViewModel vm,
         ProviderReading reading,
@@ -285,6 +324,7 @@ public sealed partial class ProviderPulseViewModel : ObservableObject
         }
 
         vm.HasSessionData = true;
+        vm.SessionLabel = usage.SessionLabel;
         var usedPercent = CalculateUsedPercent(usage.SessionUsed, usage.SessionLimit);
         vm.SessionProgress = UsageDisplay.Progress(usedPercent, showRemainingPercentages);
         vm.SessionUsageLabel = FormatUsageLabel(usedPercent, showRemainingPercentages);
@@ -580,6 +620,8 @@ public static class BandPalette
     /// </summary>
     public static string Pill(UsageBand band) => string.Concat("#2E", Vivid(band).AsSpan(1));
 }
+
+public sealed record ApiKeySpendRow(string Name, string Project, string AmountText);
 
 /// <summary>One display row for a model-scoped quota window.</summary>
 public sealed record ScopedLimitRow(

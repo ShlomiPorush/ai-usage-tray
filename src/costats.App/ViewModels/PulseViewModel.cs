@@ -7,6 +7,7 @@ using costats.Application.Pulse;
 using costats.Application.Settings;
 using costats.Core.Analytics;
 using costats.Core.Pulse;
+using costats.Core.Tray;
 using costats.Infrastructure.Analytics;
 using Serilog;
 
@@ -360,6 +361,7 @@ public sealed partial class PulseViewModel : ObservableObject, IObserver<PulseSt
                     "claude" => 0,
                     "codex" => 1,
                     "zai" => 2,
+                    TrayAccountFilter.OpenAiApiKind => 4,
                     _ => 3
                 };
                 var primaryId = _settings.PrimaryAccountId;

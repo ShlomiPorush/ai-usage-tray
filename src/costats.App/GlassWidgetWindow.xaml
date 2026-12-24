@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:costats.App"
+        xmlns:pulse="clr-namespace:costats.Core.Pulse;assembly=costats.Core"
         Title="costats"
         Width="360"
         SizeToContent="Height"
@@ -67,6 +68,13 @@
                            HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
         </DataTemplate>
+        <DataTemplate x:Key="OpenAiApiProviderIconTemplate">
+            <Border BorderBrush="{DynamicResource TextMutedBrush}" BorderThickness="1" CornerRadius="4">
+                <TextBlock Text="$" FontSize="10" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+        </DataTemplate>
         <Style x:Key="ProviderIcon" TargetType="ContentControl">
             <Setter Property="Width" Value="16" />
             <Setter Property="Height" Value="16" />
@@ -86,6 +94,9 @@
                 </DataTrigger>
                 <DataTrigger Binding="{Binding ProviderKind}" Value="antigravity">
                     <Setter Property="ContentTemplate" Value="{StaticResource AntigravityProviderIconTemplate}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ProviderKind}" Value="openai-api">
+                    <Setter Property="ContentTemplate" Value="{StaticResource OpenAiApiProviderIconTemplate}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -459,7 +470,7 @@
                                     <!-- Session row -->
                                     <DockPanel Margin="0,0,0,4"
                                                Visibility="{Binding HasSessionData, Converter={StaticResource BoolToVisibilityConverter}}">
-                                        <TextBlock Text="Session" FontSize="10.5" Width="48" Foreground="{DynamicResource TextMutedBrush}"
+                                        <TextBlock Text="{Binding SessionLabel}" FontSize="10.5" Width="48" Foreground="{DynamicResource TextMutedBrush}"
                                                    DockPanel.Dock="Left" VerticalAlignment="Center" />
                                         <Grid DockPanel.Dock="Right" Width="46">
                                             <Border Style="{StaticResource PercentPill}">
@@ -557,24 +568,9 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
-                                    <!-- Status line when no quota data -->
                                     <TextBlock Text="{Binding StatusSummary}" FontSize="10.5" Foreground="{DynamicResource TextFaintBrush}"
-                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <MultiDataTrigger>
-                                                        <MultiDataTrigger.Conditions>
-                                                            <Condition Binding="{Binding HasSessionData}" Value="False" />
-                                                            <Condition Binding="{Binding HasWeekData}" Value="False" />
-                                                        </MultiDataTrigger.Conditions>
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </MultiDataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                               Visibility="{Binding ShowStatusLine, Converter={StaticResource BoolToVisibilityConverter}}" />
                                 </StackPanel>
                             </Button>
                         </DataTemplate>
@@ -595,7 +591,8 @@
                             <TextBlock Text="{Binding DisplayName}" FontSize="16" FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Text="{Binding StatusSummary}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
+                        <TextBlock Text="{Binding StatusSummary}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0"
+                                   TextWrapping="Wrap" />
                         <Button Content="Relogin" Click="OnReloginClick"
                                 Style="{StaticResource OverviewBannerButton}"
                                 HorizontalAlignment="Left" Margin="0,7,0,0"
@@ -710,7 +707,7 @@
                     <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="Session" />
+                                <Setter Property="Text" Value="{Binding SessionLabel}" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding ProviderKind}" Value="copilot">
                                         <Setter Property="Text" Value="Premium requests" />
@@ -731,6 +728,37 @@
                         <TextBlock Text="{Binding SessionUsageLabel}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" DockPanel.Dock="Left" />
                         <TextBlock Text="{Binding SessionResetText}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" DockPanel.Dock="Right" HorizontalAlignment="Right" />
                     </DockPanel>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,16"
+                            Visibility="{Binding HasSpendBreakdown, Converter={StaticResource BoolToVisibilityConverter}}">
+                    <TextBlock Text="{x:Static pulse:SpendText.BreakdownHeading}" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                    <TextBlock Text="{x:Static pulse:SpendText.BreakdownUnavailable}" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Visibility="{Binding IsSpendBreakdownMissing, Converter={StaticResource BoolToVisibilityConverter}}" />
+                    <ScrollViewer x:Name="SpendBreakdown" MaxHeight="260" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ItemsControl ItemsSource="{Binding SpendRows}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="0,0,8,6">
+                                        <TextBlock Text="{Binding AmountText}" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   DockPanel.Dock="Right" Margin="10,0,0,0" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontSize="12" ToolTip="{Binding Name}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Project}" FontSize="10.5" ToolTip="{Binding Project}"
+                                                       Foreground="{DynamicResource TextFaintBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{Binding Project, Converter={x:Static local:StringToVisibilityConverter.Instance}}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </StackPanel>
 
                 <!-- Weekly section -->

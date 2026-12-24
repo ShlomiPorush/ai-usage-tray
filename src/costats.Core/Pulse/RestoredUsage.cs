@@ -65,7 +65,9 @@ public static class RestoredUsage
             .Where(quota => quota is { Label: not null, Group: not null } && IsCurrent(quota.ResetsAt, capturedAt, now))
             .ToList();
 
-        if (!session && !week && scoped.Count == 0)
+        var spend = pulse.Spend?.PeriodEnd > now ? pulse.Spend : null;
+
+        if (!session && !week && scoped.Count == 0 && spend is null)
         {
             return null;
         }
@@ -81,6 +83,7 @@ public static class RestoredUsage
             WeekWindow = week ? pulse.WeekWindow : null,
             WeekSeverity = week ? pulse.WeekSeverity : null,
             ScopedQuotas = scoped,
+            Spend = spend,
             IsBlocked = false,
             ResetCreditsAvailable = 0,
             ResetCredits = null,

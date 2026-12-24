@@ -1,10 +1,7 @@
+using costats.Application.Settings;
+
 namespace costats.App.ViewModels;
 
-/// <summary>
-/// One row in the Settings providers table. <see cref="AccountId"/> is set for
-/// Claude/Codex accounts and null for the singleton Z.AI / Copilot providers.
-/// For Claude/Codex, <see cref="Detail"/> holds the profile folder.
-/// </summary>
 public sealed record ProviderRowViewModel(
     string Kind,
     string? AccountId,
@@ -14,7 +11,10 @@ public sealed record ProviderRowViewModel(
     bool IsShownInFloatingPanel = true,
     bool CanChangeFloatingPanelSelection = true,
     bool UsageAlertsEnabled = false,
-    int UsageAlertThreshold = 90)
+    int UsageAlertThreshold = 90,
+    bool IsShownInRemoteView = true,
+    bool CanChangeRemoteViewSelection = true,
+    bool HasUsageAlerts = true)
 {
     /// <summary>The pulse provider id this row maps to ("claude:x", "codex:x", "zai", "copilot", "antigravity").</summary>
     public string ProviderId => AccountId is null ? Kind : $"{Kind}:{AccountId}";
@@ -30,6 +30,7 @@ public sealed record ProviderRowViewModel(
 
     public string KindLabel => Kind switch
     {
+        ApiOrganizationSettings.OpenAiType => "OpenAI API",
         "claude" => "Claude",
         "codex" => "Codex",
         "zai" => "Z.AI",
