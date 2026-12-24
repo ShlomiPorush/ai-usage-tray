@@ -13,20 +13,20 @@ The app keeps its data in `%LOCALAPPDATA%\AIUsageTray`:
 - `cache\` and other state files: the last quota readings, including the account email and plan that a provider returns.
 - `logs\`: daily app logs. The app keeps the last 14.
 
-The Copilot token and the Z.AI API keys are stored in Windows Credential Manager. The app does not store Claude or Codex credentials. It uses the config folder that each account already has.
+The Copilot token, the Z.AI API keys, and the OpenAI Admin keys are stored in Windows Credential Manager. The app does not store Claude or Codex credentials. It uses the config folder that each account already has.
 
-To remove everything, uninstall the app and delete `%LOCALAPPDATA%\AIUsageTray`.
+To remove everything, first remove Copilot, Z.AI, and OpenAI API in **Settings > Accounts**, which deletes their stored keys. Then uninstall the app and delete `%LOCALAPPDATA%\AIUsageTray`.
 
 ## Where the app connects
 
-- **Your AI providers**: `api.anthropic.com` for Claude, `api.github.com` for Copilot, and `api.z.ai` for Z.AI. Codex and Antigravity are read through their own command-line tools on your computer.
+- **Your AI providers**: `api.anthropic.com` for Claude, `api.github.com` for Copilot, `api.z.ai` for Z.AI, and `api.openai.com` for OpenAI API organizations. Codex and Antigravity are read through their own command-line tools on your computer.
 - **GitHub, for updates**: every 6 hours the app asks `api.github.com` for the latest release of this repository. When you install an update, it downloads the release files from GitHub. You can turn off **Check for updates automatically** in **Settings**.
 - **GitHub, for model prices**: once a day the app downloads the public LiteLLM price list from `raw.githubusercontent.com` to estimate costs.
 - **The remote view relay**, only when you turn on remote view.
 
 ## Remote view
 
-Remote view is off by default. When you turn it on in **Settings**, the app sends a snapshot to the relay after each refresh, at most once a minute. The snapshot holds, for each visible account: the provider, the nickname you gave the account, the plan, the usage percentages and reset times, reset credits, and your alert settings. It does not hold tokens, passwords, emails, or folder paths. The nickname is free text, so keep it free of personal details you do not want to share.
+Remote view is off by default. When you turn it on in **Settings**, the app sends a snapshot to the relay after each refresh, at most once a minute. The snapshot holds, for each account you selected under **Accounts shown**: the provider, the nickname you gave the account, the plan, the usage percentages and reset times, reset credits, and your alert settings. For an OpenAI API organization it also holds the spend of the month, the budget, and the names of API keys and projects with the spend of each. New accounts are selected automatically. It does not hold tokens, passwords, emails, or folder paths. The nickname is free text, so keep it free of personal details you do not want to share.
 
 **Share usage on the remote view** is a second, separate setting, also off by default. When it is on, the app also sends a usage report: token counts, request counts, and estimated cost per day and per hour, by account nickname and model, with your time zone.
 

@@ -37,6 +37,8 @@ const {
   hasEnabledAlertAccounts,
   resolveNotificationControl,
   resolvePercentMode,
+  formatUsd,
+  spendSummary,
   adoptableAlertRevision,
   alertPanelRows,
   alertResetChoice,
@@ -46,6 +48,30 @@ const {
   resolveDeviceAlertControl,
   parseAlertThreshold,
 } = require("../../web/app.js");
+
+test("viewer offers a device alert for an API organization only when it has a budget", () => {
+  const accounts = [
+    { id: "openai-api:budget", provider: "openai-api", alert: { enabled: false, thresholdPercent: 90 } },
+    { id: "openai-api:open", provider: "openai-api" },
+    { id: "claude:old-app", provider: "claude" },
+  ];
+  assert.deepEqual(alertPanelRows(accounts, null, null).map((row) => row.id), ["openai-api:budget", "claude:old-app"]);
+});
+
+test("viewer words the monthly spend like the desktop app in both modes", () => {
+  const cases = [
+    [{ usedUsd: 42.1, budgetUsd: 100 }, "used", "$42.10 of $100.00 used this month"],
+    [{ usedUsd: 42.1, budgetUsd: 100 }, "left", "$57.90 of $100.00 remaining this month"],
+    [{ usedUsd: 130, budgetUsd: 100 }, "left", "$0.00 of $100.00 remaining this month"],
+    [{ usedUsd: 0.28, budgetUsd: 0.29 }, "left", "$0.01 of $0.29 remaining this month"],
+    [{ usedUsd: 1234.5 }, "used", "$1,234.50 used this month"],
+    [{ usedUsd: 1234.5 }, "left", "$1,234.50 used this month"],
+    [{ usedUsd: 0.00004905 }, "used", "<$0.01 used this month"],
+    [{ usedUsd: 1.005 }, "used", "$1.01 used this month"],
+  ];
+  for (const [spend, mode, expected] of cases) assert.equal(spendSummary(spend, mode), expected);
+  assert.equal(formatUsd(0), "$0.00");
+});
 
 test("viewer builds the device alert panel from the snapshot and the stored rules", () => {
   const accounts = [

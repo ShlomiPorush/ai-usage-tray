@@ -31,12 +31,21 @@ public static class TrayAccountFilter
 
         return providerId.StartsWith("claude:", StringComparison.OrdinalIgnoreCase)
             || providerId.StartsWith("codex:", StringComparison.OrdinalIgnoreCase)
+            || IsApiOrganization(providerId)
             || providerId.Equals("claude", StringComparison.OrdinalIgnoreCase)
             || (providerId.Equals("zai", StringComparison.OrdinalIgnoreCase) && hasZaiKey)
             || (providerId.StartsWith("copilot:", StringComparison.OrdinalIgnoreCase) && copilotEnabled)
             || (providerId.Equals("copilot", StringComparison.OrdinalIgnoreCase) && copilotEnabled)
             || (providerId.Equals(AntigravityProviderId, StringComparison.OrdinalIgnoreCase) && antigravityEnabled);
     }
+
+    public const string OpenAiApiKind = "openai-api";
+
+    public static bool IsApiOrganization(string providerId) =>
+        providerId.StartsWith(OpenAiApiKind + ":", StringComparison.OrdinalIgnoreCase);
+
+    public static bool DrivesSharedIcon(string providerId, IEnumerable<string> visibleProviderIds) =>
+        !IsApiOrganization(providerId) || visibleProviderIds.All(IsApiOrganization);
 
     /// <summary>The bare provider key of Google Antigravity.</summary>
     public const string AntigravityProviderId = "antigravity";

@@ -254,6 +254,13 @@ public sealed class JsonSettingsStoreTests : IDisposable
         settings.SetFloatingPanelProviderVisible("Codex:Work", visible: true);
         Assert.Empty(settings.FloatingPanelHiddenProviderIds);
 
+        settings.SetShownInRemoteView(" Claude:Personal ", shown: false);
+        Assert.False(settings.IsShownInRemoteView("claude:personal"));
+        Assert.True(settings.IsShownInRemoteView("claude:new-account"));
+        Assert.True(settings.IsFloatingPanelProviderVisible("claude:personal"));
+        settings.SetShownInRemoteView("claude:personal", shown: true);
+        Assert.Empty(settings.RemoteViewHiddenProviderIds);
+
         settings.SetFloatingPanelProviderVisible("claude:personal", visible: false);
         Assert.False(settings.IsFloatingPanelProviderVisible("CLAUDE:PERSONAL"));
     }

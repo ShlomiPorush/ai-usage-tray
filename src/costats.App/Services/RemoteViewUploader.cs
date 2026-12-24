@@ -30,6 +30,9 @@ namespace costats.App.Services
         /// <summary>How often usage sharing checks whether something is due.</summary>
         private static readonly TimeSpan SharingTick = TimeSpan.FromMinutes(1);
 
+        private const int RelayMaximumBodyBytes = 16 * 1024;
+        private static readonly int[] ListedKeysWhenTooLarge = [20, 10, 5, 0];
+
         private readonly IDisposable _pulseSubscription;
         private readonly IEnumerable<ISignalSource> _staticSources;
         private readonly IAccountSourceRegistry _accountSources;
@@ -53,6 +56,9 @@ namespace costats.App.Services
         private long _snapshotGeneration;
         private int _warnedAboutRejectedUrl;
         private PulseState? _lastState;
+        private readonly object _heldAccountsGate = new();
+        private string[] _heldAccountIds = [];
+        private int _accountRefreshesPending;
 
         public RemoteViewUploader(
             IPulseOrchestrator pulseOrchestrator,
@@ -307,12 +313,14 @@ namespace costats.App.Services
                     displayNames.TryGetValue(pair.Key, out var displayName) ? displayName : pair.Key,
                     pair.Value.Identity?.Plan ?? string.Empty,
                     pair.Value.Usage,
-                    new RemoteAlertSettings(
-                        _settings.UsageAlertsEnabled && _settings.IsUsageAlertProviderEnabled(pair.Key),
-                        _settings.GetUsageAlertThreshold(pair.Key),
-                        _settings.UsageAlertsEnabled &&
-                        _settings.UsageResetAlertsEnabled &&
-                        _settings.IsUsageAlertProviderEnabled(pair.Key))))
+                    _settings.HasUsageAlerts(pair.Key)
+                        ? new RemoteAlertSettings(
+                            _settings.UsageAlertsEnabled && _settings.IsUsageAlertProviderEnabled(pair.Key),
+                            _settings.GetUsageAlertThreshold(pair.Key),
+                            _settings.UsageAlertsEnabled &&
+                            _settings.UsageResetAlertsEnabled &&
+                            _settings.IsUsageAlertProviderEnabled(pair.Key))
+                        : null))
                 .OrderBy(entry => entry.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -328,13 +336,41 @@ namespace costats.App.Services
                 Sharing.SnapshotStatus());
         }
 
-        /// <summary>
-        /// Exactly the account filter the tray surfaces use. Shared so the two
-        /// cannot drift: what you see in the tray is what the phone sees. The
-        /// account must also still have a source, so a deleted Claude or Codex
-        /// account in an older state is not published again.
-        /// </summary>
+        public void HoldUnpublishedAccountsUntilRefreshed()
+        {
+            var unpublished = _staticSources.Concat(_accountSources.Current)
+                .Select(source => source.Profile.ProviderId)
+                .Where(id => !_settings.RemoteViewEnabled || !_settings.IsShownInRemoteView(id));
+            lock (_heldAccountsGate)
+            {
+                _accountRefreshesPending++;
+                _heldAccountIds = [.. _heldAccountIds, .. unpublished];
+            }
+        }
+
+        public void ReleaseRefreshedAccounts()
+        {
+            lock (_heldAccountsGate)
+            {
+                _accountRefreshesPending--;
+                if (_accountRefreshesPending == 0)
+                {
+                    _heldAccountIds = [];
+                }
+            }
+        }
+
+        private bool IsHeld(string providerId)
+        {
+            lock (_heldAccountsGate)
+            {
+                return _heldAccountIds.Contains(providerId, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
         private bool IsPublished(string providerId) =>
+            _settings.IsShownInRemoteView(providerId) &&
+            !IsHeld(providerId) &&
             TrayAccountFilter.IsVisible(providerId, _settings.HasZaiKey, _settings.CopilotEnabled, _settings.AntigravityEnabled) &&
             _staticSources.Concat(_accountSources.Current)
                 .Any(source => source.Profile.ProviderId.Equals(providerId, StringComparison.OrdinalIgnoreCase));
@@ -428,6 +464,22 @@ namespace costats.App.Services
             });
         }
 
+        private string SerializeWithinRelayLimit(RemoteSnapshot snapshot)
+        {
+            var json = JsonSerializer.Serialize(snapshot, _serializerOptions);
+            foreach (var listedKeys in ListedKeysWhenTooLarge)
+            {
+                if (Encoding.UTF8.GetByteCount(json) <= RelayMaximumBodyBytes)
+                {
+                    break;
+                }
+
+                json = JsonSerializer.Serialize(RemoteSnapshotComposer.WithListedKeys(snapshot, listedKeys), _serializerOptions);
+            }
+
+            return json;
+        }
+
         private async Task UploadAsync(SnapshotUpload upload)
         {
             var (url, snapshot, generation) = upload;
@@ -445,7 +497,7 @@ namespace costats.App.Services
 
                 snapshot = WithoutUnpublishedAccounts(snapshot);
 
-                var json = JsonSerializer.Serialize(snapshot, _serializerOptions);
+                var json = SerializeWithinRelayLimit(snapshot);
                 using var content = new StringContent(json, Encoding.UTF8);
                 content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 

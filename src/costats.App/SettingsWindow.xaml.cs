@@ -248,7 +248,7 @@ namespace costats.App
                 return;
             }
 
-            var dialog = new AddAccountWindow { Owner = this };
+            var dialog = new AddAccountWindow { Owner = this, CheckOpenAiKeyAsync = viewModel.CheckOpenAiKeyAsync };
             if (dialog.ShowDialog() != true)
             {
                 return;
@@ -264,6 +264,9 @@ namespace costats.App
                     break;
                 case "antigravity":
                     viewModel.ConfigureAntigravity(dialog.AntigravityIntervalMinutes);
+                    break;
+                case ApiOrganizationSettings.OpenAiType:
+                    _ = viewModel.AddApiOrganizationAsync(dialog.AccountName, dialog.MonthlyBudgetUsd, dialog.Secret);
                     break;
                 default:
                     viewModel.AddAccountFromDialog(dialog.ProviderType, dialog.AccountName, dialog.ConfigDir);
@@ -281,7 +284,12 @@ namespace costats.App
 
             var configDir = row.Kind is "claude" or "codex" ? row.Detail : null;
             int? antigravityInterval = row.IsAntigravity ? viewModel.AntigravityMinIntervalMinutes : null;
-            var dialog = new AddAccountWindow(row.Kind, row.Name, configDir, antigravityInterval) { Owner = this };
+            var monthlyBudgetUsd = row.AccountId is { } id ? viewModel.ApiOrganizationBudget(id) : null;
+            var dialog = new AddAccountWindow(row.Kind, row.Name, configDir, antigravityInterval, monthlyBudgetUsd)
+            {
+                Owner = this,
+                CheckOpenAiKeyAsync = viewModel.CheckOpenAiKeyAsync
+            };
             if (dialog.ShowDialog() != true)
             {
                 return;
@@ -297,6 +305,10 @@ namespace costats.App
                     break;
                 case "antigravity":
                     viewModel.ConfigureAntigravity(dialog.AntigravityIntervalMinutes);
+                    break;
+                case ApiOrganizationSettings.OpenAiType:
+                    _ = viewModel.UpdateApiOrganizationAsync(
+                        row.AccountId!, dialog.AccountName, dialog.MonthlyBudgetUsd, dialog.Secret);
                     break;
                 default:
                     viewModel.UpdateAccountFromDialog(row.AccountId!, dialog.AccountName, dialog.ConfigDir);

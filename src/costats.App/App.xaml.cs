@@ -851,12 +851,18 @@ namespace costats.App
                     services.AddSingleton<ClaudeResetService>();
                     services.AddSingleton<ISessionActivationWindowRegistry, SessionActivationWindowRegistry>();
 
+                    services.AddSingleton<OpenAiOrganizationClient>();
+                    services.AddSingleton<ApiOrganizationStore>();
+
                     // Per-account sources live in a registry so Settings edits
                     // apply at the next refresh without restarting the app.
                     services.AddSingleton<IAccountSourceRegistry>(sp => new AccountSourceRegistry(
                         sp.GetRequiredService<AppSettings>(),
                         sp.GetRequiredService<ICodexAppServerClient>(),
                         sp.GetRequiredService<ISessionActivationWindowRegistry>(),
+                        sp.GetRequiredService<ICredentialVault>(),
+                        sp.GetRequiredService<OpenAiOrganizationClient>(),
+                        sp.GetRequiredService<IClock>(),
                         sp.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>()));
 
                     services.AddSingleton<ISignalSource, CopilotPersonalSource>();

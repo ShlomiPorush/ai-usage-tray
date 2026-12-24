@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace costats.Core.Pulse;
 
 public sealed record UsagePulse(
@@ -42,4 +44,9 @@ public sealed record UsagePulse(
     /// does not say.
     /// </summary>
     public DateTimeOffset? ResetCreditExpiresAt { get; init; }
+
+    public MonthlySpend? Spend { get; init; }
+
+    [JsonIgnore]
+    public string SessionLabel => Spend is null ? "Session" : "Budget";
 }

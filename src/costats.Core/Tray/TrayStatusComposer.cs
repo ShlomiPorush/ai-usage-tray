@@ -27,7 +27,9 @@ public sealed record AccountUsageStatus(
     QuotaSeverity? SessionSeverity = null,
     QuotaSeverity? WeeklySeverity = null,
     bool IsBlocked = false,
-    bool RequiresSignIn = false)
+    bool RequiresSignIn = false,
+    string SessionLabel = "Session",
+    MonthlySpend? Spend = null)
 {
     public static AccountUsageStatus FromUsagePulse(string label, UsagePulse usage)
     {
@@ -41,7 +43,9 @@ public sealed record AccountUsageStatus(
             usage.ScopedQuotas,
             usage.SessionSeverity,
             usage.WeekSeverity,
-            usage.IsBlocked);
+            usage.IsBlocked,
+            SessionLabel: usage.SessionLabel,
+            Spend: usage.Spend);
     }
 
     private static double? RemainingPercent(long? used, long? limit)
@@ -229,6 +233,10 @@ public static class TrayStatusComposer
         {
             windows.Add("sign-in required");
         }
+        if (account.Spend is { } spend)
+        {
+            windows.Add(SpendText.Summary(spend, showRemainingPercentages));
+        }
         if (showWeeklyBeforeSession)
         {
             AddWeeklyWindow(windows, account, now, showRemainingPercentages);
@@ -264,8 +272,8 @@ public static class TrayStatusComposer
 
         var display = showRemainingPercentages ? sessionRemaining : 100 - sessionRemaining;
         windows.Add(account.SessionResetsAt.HasValue
-            ? FormatWindow("Session", display, account.SessionResetsAt.Value, now, weekly: false)
-            : FormatPercentOnly("Session", display));
+            ? FormatWindow(account.SessionLabel, display, account.SessionResetsAt.Value, now, weekly: account.Spend is not null)
+            : FormatPercentOnly(account.SessionLabel, display));
     }
 
     private static void AddWeeklyWindow(

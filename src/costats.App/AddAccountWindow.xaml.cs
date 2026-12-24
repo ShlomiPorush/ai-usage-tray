@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using costats.Application.Settings;
 using costats.Infrastructure.Antigravity;
+using costats.Infrastructure.Providers;
 
 namespace costats.App;
 
@@ -16,10 +17,12 @@ namespace costats.App;
 public partial class AddAccountWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly CancellationTokenSource _closed = new();
 
     public AddAccountWindow()
     {
         InitializeComponent();
+        Closed += (_, _) => _closed.Cancel();
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.ButtonState == MouseButtonState.Pressed)
@@ -30,9 +33,9 @@ public partial class AddAccountWindow : Window
         UpdateFieldsForProvider();
     }
 
-    /// <summary>Creates the dialog in edit mode, prefilled and locked to one provider.</summary>
-    public AddAccountWindow(string providerType, string name, string? configDir, int? antigravityIntervalMinutes = null) : this()
+    public AddAccountWindow(string providerType, string name, string? configDir, int? antigravityIntervalMinutes = null, decimal? monthlyBudgetUsd = null) : this()
     {
+        BudgetBox.Text = monthlyBudgetUsd?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
         _isEditMode = true;
         if (antigravityIntervalMinutes is { } minutes)
         {
@@ -59,7 +62,11 @@ public partial class AddAccountWindow : Window
         UpdateFieldsForProvider();
     }
 
-    /// <summary>"claude", "codex", "zai", "copilot" or "antigravity".</summary>
+    public Func<string, CancellationToken, Task<OpenAiRequestStatus>>? CheckOpenAiKeyAsync { get; init; }
+
+    public decimal? MonthlyBudgetUsd =>
+        ApiOrganizationSettings.TryParseBudget(BudgetBox.Text, out var budget) ? budget : null;
+
     public string ProviderType { get; private set; } = "claude";
 
     /// <summary>The Antigravity check interval the user entered, or null when it is not a valid number of minutes.</summary>
@@ -75,7 +82,11 @@ public partial class AddAccountWindow : Window
     /// <summary>API key / token. In edit mode an empty value means "keep the existing secret".</summary>
     public string Secret => SecretBox.Password.Trim();
 
-    private void OnProviderChanged(object sender, SelectionChangedEventArgs e) => UpdateFieldsForProvider();
+    private void OnProviderChanged(object sender, SelectionChangedEventArgs e)
+    {
+        SecretBox?.Clear();
+        UpdateFieldsForProvider();
+    }
 
     private void UpdateFieldsForProvider()
     {
@@ -88,6 +99,7 @@ public partial class AddAccountWindow : Window
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         AntigravityPanel.Visibility = Visibility.Collapsed;
+        BudgetPanel.Visibility = Visibility.Collapsed;
         switch (ProviderType)
         {
             case "claude":
@@ -100,7 +112,7 @@ public partial class AddAccountWindow : Window
                 {
                     FolderBox.Text = Path.Combine(home, ".claude");
                 }
-                if (string.IsNullOrWhiteSpace(NameBox.Text))
+                if (string.IsNullOrWhiteSpace(NameBox.Text) || NameBox.Text == ApiOrganizationSettings.OpenAiDefaultName)
                 {
                     NameBox.Text = "Claude";
                 }
@@ -116,7 +128,7 @@ public partial class AddAccountWindow : Window
                 {
                     FolderBox.Text = Path.Combine(home, ".codex");
                 }
-                if (string.IsNullOrWhiteSpace(NameBox.Text) || NameBox.Text == "Claude")
+                if (string.IsNullOrWhiteSpace(NameBox.Text) || NameBox.Text is "Claude" or ApiOrganizationSettings.OpenAiDefaultName)
                 {
                     NameBox.Text = "Codex";
                 }
@@ -131,9 +143,24 @@ public partial class AddAccountWindow : Window
                 SecretHint.Text = _isEditMode
                     ? "Coding-plan key from z.ai/manage-apikey. Leave empty to keep the current key. Stored in Windows Credential Manager."
                     : "Coding-plan key from z.ai/manage-apikey. Stored in Windows Credential Manager, not in settings.json.";
-                if (string.IsNullOrWhiteSpace(NameBox.Text) || NameBox.Text is "Claude" or "Codex")
+                if (string.IsNullOrWhiteSpace(NameBox.Text) || NameBox.Text is "Claude" or "Codex" or ApiOrganizationSettings.OpenAiDefaultName)
                 {
                     NameBox.Text = "GLM";
+                }
+                break;
+
+            case ApiOrganizationSettings.OpenAiType:
+                FolderPanel.Visibility = Visibility.Collapsed;
+                SecretPanel.Visibility = Visibility.Visible;
+                NamePanel.Visibility = Visibility.Visible;
+                BudgetPanel.Visibility = Visibility.Visible;
+                SecretLabel.Text = "Admin key";
+                SecretHint.Text = _isEditMode
+                    ? "Leave empty to keep the current key. Stored in Windows Credential Manager."
+                    : "Organization Admin key with read-only access. Only an organization owner can create one. An expiry date is recommended. Stored in Windows Credential Manager, not in settings.json.";
+                if (string.IsNullOrWhiteSpace(NameBox.Text) || NameBox.Text is "Claude" or "Codex" or "GLM")
+                {
+                    NameBox.Text = ApiOrganizationSettings.OpenAiDefaultName;
                 }
                 break;
 
@@ -202,25 +229,67 @@ public partial class AddAccountWindow : Window
         }
     }
 
-    private void OnAddClick(object sender, RoutedEventArgs e)
+    private async void OnAddClick(object sender, RoutedEventArgs e)
     {
         string? error = ProviderType switch
         {
             "zai" when Secret.Length == 0 && !_isEditMode => "Enter the Z.AI API key.",
             "copilot" when Secret.Length == 0 && !_isEditMode => "Enter the GitHub personal access token.",
             "antigravity" when AntigravityIntervalMinutes is null => "Enter a number of minutes from 5 to 240.",
+            ApiOrganizationSettings.OpenAiType when Secret.Length == 0 && !_isEditMode => "Enter the Admin key.",
+            ApiOrganizationSettings.OpenAiType when !ApiOrganizationSettings.TryParseBudget(BudgetBox.Text, out _) =>
+                "Enter the budget as a number above 0, for example 20 or 20.50, or leave it empty.",
             "claude" or "codex" when ConfigDir.Length == 0 => "Choose a profile folder.",
             _ => null
         };
 
         if (error is not null)
         {
-            ErrorText.Text = error;
-            ErrorText.Visibility = Visibility.Visible;
+            ShowError(error);
             return;
         }
 
-        DialogResult = true;
+        if (ProviderType == ApiOrganizationSettings.OpenAiType && Secret.Length > 0 && await IsOpenAiKeyRejectedAsync())
+        {
+            ShowError("OpenAI did not accept this key for reading costs. Use an organization Admin key, not a project key.");
+            return;
+        }
+
+        if (!_closed.IsCancellationRequested)
+        {
+            DialogResult = true;
+        }
+    }
+
+    private void ShowError(string error)
+    {
+        ErrorText.Text = error;
+        ErrorText.Visibility = Visibility.Visible;
+    }
+
+    private async Task<bool> IsOpenAiKeyRejectedAsync()
+    {
+        if (CheckOpenAiKeyAsync is null)
+        {
+            return false;
+        }
+
+        ErrorText.Visibility = Visibility.Collapsed;
+        FieldsPanel.IsEnabled = false;
+        ConfirmButton.IsEnabled = false;
+        try
+        {
+            return await CheckOpenAiKeyAsync(Secret, _closed.Token) == OpenAiRequestStatus.Rejected;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            FieldsPanel.IsEnabled = true;
+            ConfirmButton.IsEnabled = true;
+        }
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => DialogResult = false;

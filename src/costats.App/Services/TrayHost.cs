@@ -535,6 +535,15 @@ namespace costats.App.Services
                 DateTimeOffset.UtcNow,
                 showRemainingPercentages,
                 showWeeklyBeforeSession);
+            var visibleIds = accountEntries.Select(entry => entry.ProviderId).ToArray();
+            var iconStatus = TrayStatusComposer.Compose(
+                accountEntries
+                    .Where(entry => TrayAccountFilter.DrivesSharedIcon(entry.ProviderId, visibleIds))
+                    .Select(entry => entry.Account),
+                DateTimeOffset.UtcNow,
+                showRemainingPercentages,
+                showWeeklyBeforeSession);
+            status = status with { HighestUsedPercent = iconStatus.HighestUsedPercent, Severity = iconStatus.Severity };
             var orderedEntries = accountEntries;
 
             // When a primary account is configured, its status drives the icon

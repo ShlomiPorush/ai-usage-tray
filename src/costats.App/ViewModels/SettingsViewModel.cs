@@ -43,6 +43,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
     private readonly RemoteViewUploader? _remoteViewUploader;
     private readonly DebugLoggingController? _debugLogging;
     private readonly UsageStartupCache? _startupCache;
+    private readonly ApiOrganizationStore? _apiOrganizations;
+    private readonly OpenAiOrganizationClient? _openAiClient;
     private bool _suppressDebugLoggingChange;
     private bool _suppressHotkeyChange;
     private bool _isApplyingImport;
@@ -64,7 +66,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         StartupUpdateCoordinator? updateCoordinator = null,
         RemoteViewUploader? remoteViewUploader = null,
         DebugLoggingController? debugLogging = null,
-        UsageStartupCache? startupCache = null)
+        UsageStartupCache? startupCache = null,
+        ApiOrganizationStore? apiOrganizations = null,
+        OpenAiOrganizationClient? openAiClient = null)
     {
         _settingsStore = settingsStore;
         _settings = settings;
@@ -78,6 +82,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         _remoteViewUploader = remoteViewUploader;
         _debugLogging = debugLogging;
         _startupCache = startupCache;
+        _apiOrganizations = apiOrganizations;
+        _openAiClient = openAiClient;
 
         refreshMinutes = settings.RefreshMinutes;
         startAtLogin = GetStartupRegistryValue();
@@ -305,6 +311,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
     {
         get
         {
+            var hasApiOrganizations = _settings.GetSupportedApiOrganizations().Count > 0;
+            var apiOrganizationHint = hasApiOrganizations
+                ? " For API organizations it also sends the monthly spend, the budget, and the names of API keys and projects."
+                : string.Empty;
             var endpoint = _settings.EffectiveRemoteViewUploadUrl;
             if (endpoint is null)
             {
@@ -324,15 +334,19 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
                         ? "After each refresh, uploads a small snapshot to the built-in relay: provider, account nickname, plan, usage percentages and reset times. "
                         : "After each refresh, uploads a small snapshot to your endpoint: provider, account nickname, plan, usage percentages and reset times. ") +
                     "Usage sharing also uploads token counts, request counts and estimated cost per day and per hour, by account nickname and model id. " +
-                    "Prompts, file paths, project names and credentials are never sent. " +
+                    (hasApiOrganizations
+                        ? "Prompts, file paths and credentials are never sent. "
+                        : "Prompts, file paths, project names and credentials are never sent. ") +
                     (builtIn
                         ? "The share link is read-only, and the data expires server-side after about a week without updates."
-                        : "The data expires server-side after about a week without updates.");
+                        : "The data expires server-side after about a week without updates.") +
+                    apiOrganizationHint;
             }
 
-            return builtIn
+            return (builtIn
                 ? "After each refresh, uploads a small snapshot to the built-in relay: provider, account nickname, plan, usage percentages and reset times. No tokens, credentials or folder paths are sent. The share link is read-only, and the snapshot expires server-side after about a week without updates."
-                : "After each refresh, uploads a small snapshot to your endpoint: provider, account nickname, plan, usage percentages and reset times. No tokens, credentials or folder paths are sent. The snapshot expires server-side after about a week without updates.";
+                : "After each refresh, uploads a small snapshot to your endpoint: provider, account nickname, plan, usage percentages and reset times. No tokens, credentials or folder paths are sent. The snapshot expires server-side after about a week without updates.") +
+                apiOrganizationHint;
         }
     }
 
@@ -714,6 +728,22 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
                 UsageAlertThreshold: _settings.GetUsageAlertThreshold(AntigravityKind)));
         }
 
+        foreach (var organization in _settings.GetSupportedApiOrganizations())
+        {
+            rows.Add(new ProviderRowViewModel(
+                ApiOrganizationSettings.OpenAiType,
+                organization.Id,
+                MonitoredAccountSettings.NormalizeDisplayName(organization.DisplayName, ApiOrganizationSettings.OpenAiDefaultName),
+                organization.MonthlyBudgetUsd is { } budget
+                    ? $"Monthly budget {SpendText.Amount(budget)}"
+                    : "No monthly budget",
+                IsPrimaryProvider(organization.ProviderId),
+                _settings.IsFloatingPanelProviderVisible(organization.ProviderId),
+                UsageAlertsEnabled: _settings.IsUsageAlertProviderEnabled(organization.ProviderId),
+                UsageAlertThreshold: _settings.GetUsageAlertThreshold(organization.ProviderId),
+                HasUsageAlerts: _settings.HasUsageAlerts(organization.ProviderId)));
+        }
+
         if (_settings.EnsureFloatingPanelHasVisibleProvider(rows.Select(row => row.ProviderId)))
         {
             rows = rows.Select(row => row with { IsShownInFloatingPanel = true }).ToList();
@@ -721,11 +751,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         }
 
         var selectedCount = rows.Count(row => row.IsShownInFloatingPanel);
+        var remoteViewCount = rows.Count(row => _settings.IsShownInRemoteView(row.ProviderId));
         foreach (var row in rows)
         {
+            var isShownInRemoteView = _settings.IsShownInRemoteView(row.ProviderId);
             ProviderRows.Add(row with
             {
-                CanChangeFloatingPanelSelection = !row.IsShownInFloatingPanel || selectedCount > 1
+                CanChangeFloatingPanelSelection = !row.IsShownInFloatingPanel || selectedCount > 1,
+                IsShownInRemoteView = isShownInRemoteView,
+                CanChangeRemoteViewSelection = !isShownInRemoteView || remoteViewCount > 1
             });
         }
     }
@@ -764,6 +798,20 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         SaveSettingsInBackground();
         RebuildProviderRows();
         _pulseOrchestrator.RepublishLastState();
+    }
+
+    [RelayCommand]
+    private void ToggleRemoteViewAccount(ProviderRowViewModel? row)
+    {
+        if (row is null || !row.CanChangeRemoteViewSelection)
+        {
+            return;
+        }
+
+        _settings.SetShownInRemoteView(row.ProviderId, !row.IsShownInRemoteView);
+        SaveSettingsInBackground();
+        RebuildProviderRows();
+        _remoteViewUploader?.PublishAfterAccountChange();
     }
 
     [RelayCommand]
@@ -828,8 +876,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
             _startupCache?.Clear();
             storingPaused?.Dispose();
             _accountSources?.Reload();
-            await _pulseOrchestrator.RefreshOnceAsync(RefreshTrigger.Silent, CancellationToken.None)
-                .ConfigureAwait(true);
+            await RefreshAndPublishAsync();
             AccountsRestartMessage = $"{row.Name} relogin finished. Usage refreshed.";
         }
         catch (Exception ex)
@@ -856,30 +903,29 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         _pulseOrchestrator.RepublishLastState();
     }
 
-    /// <summary>Persists account changes and applies them live (no restart needed).</summary>
     private void ApplyAccountsChanged(string message = "Saved and applied.")
     {
-        // The stored usage may belong to an account that was just changed.
         _startupCache?.Clear();
+        AccountsRestartMessage = message;
         SaveSettingsInBackground();
         _accountSources?.Reload();
         _analytics.Invalidate();
         RebuildProviderRows();
-        AccountsRestartMessage = message;
-        // A removed or turned-off account leaves the remote view right away,
-        // and the refreshed readings follow as soon as they are in.
+        OnPropertyChanged(nameof(RemoteViewHint));
         _remoteViewUploader?.PublishAfterAccountChange();
         _ = RefreshAndPublishAsync();
     }
 
     private async Task RefreshAndPublishAsync()
     {
+        _remoteViewUploader?.HoldUnpublishedAccountsUntilRefreshed();
         try
         {
             await _pulseOrchestrator.RefreshOnceAsync(RefreshTrigger.Silent, CancellationToken.None);
         }
         finally
         {
+            _remoteViewUploader?.ReleaseRefreshedAccounts();
             _remoteViewUploader?.PublishAfterAccountChange();
         }
     }
@@ -963,12 +1009,72 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
         ApplyAccountsChanged("Antigravity configured.");
     }
 
+    private const string KeyNotStoredMessage =
+        "Windows Credential Manager did not store the key. Nothing was changed. Try again.";
+
+    public decimal? ApiOrganizationBudget(string organizationId) =>
+        _settings.FindApiOrganization(organizationId)?.MonthlyBudgetUsd;
+
+    public async Task<OpenAiRequestStatus> CheckOpenAiKeyAsync(string key, CancellationToken cancellationToken)
+    {
+        if (_openAiClient is null)
+        {
+            return OpenAiRequestStatus.Unavailable;
+        }
+
+        var (start, end) = OpenAiSpendSource.MonthOf(DateTimeOffset.UtcNow);
+        return (await _openAiClient.ReadTotalAsync(key, start, end, cancellationToken)).Status;
+    }
+
+    public async Task AddApiOrganizationAsync(string displayName, decimal? monthlyBudgetUsd, string key)
+    {
+        if (_apiOrganizations is not null && await _apiOrganizations.AddAsync(displayName, monthlyBudgetUsd, key))
+        {
+            ApplyAccountsChanged("OpenAI API organization added.");
+            return;
+        }
+
+        AccountsRestartMessage = KeyNotStoredMessage;
+    }
+
+    public async Task UpdateApiOrganizationAsync(
+        string organizationId, string displayName, decimal? monthlyBudgetUsd, string newKey)
+    {
+        if (_apiOrganizations is not null &&
+            await _apiOrganizations.UpdateAsync(organizationId, displayName, monthlyBudgetUsd, newKey))
+        {
+            ApplyAccountsChanged("OpenAI API organization updated.");
+            return;
+        }
+
+        AccountsRestartMessage = KeyNotStoredMessage;
+    }
+
+    private async Task RemoveApiOrganizationAsync(ProviderRowViewModel row)
+    {
+        if (_apiOrganizations is null || !await _apiOrganizations.RemoveAsync(row.AccountId!))
+        {
+            AccountsRestartMessage = "Could not confirm that the key was deleted, so the organization was not removed. Try again.";
+            return;
+        }
+
+        _settings.SetFloatingPanelProviderVisible(row.ProviderId, visible: true);
+        _settings.RemoveUsageAlertRule(row.ProviderId);
+        if (row.IsPrimary)
+        {
+            _settings.PrimaryAccountId = null;
+        }
+
+        ApplyAccountsChanged("OpenAI API organization removed.");
+    }
+
     private string NextAccountId(string type)
     {
         for (var index = 1; ; index++)
         {
             var candidate = $"{type}-{index}";
-            if (!(_settings.Accounts ?? []).Any(a => string.Equals(a.Id, candidate, StringComparison.OrdinalIgnoreCase)))
+            if (_settings.IsShownInRemoteView($"{type}:{candidate}") &&
+                !(_settings.Accounts ?? []).Any(a => string.Equals(a.Id, candidate, StringComparison.OrdinalIgnoreCase)))
             {
                 return candidate;
             }
@@ -980,6 +1086,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
     {
         if (row is null)
         {
+            return;
+        }
+
+        if (row.Kind == ApiOrganizationSettings.OpenAiType)
+        {
+            _ = RemoveApiOrganizationAsync(row);
             return;
         }
 
@@ -1905,7 +2017,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
                 ? string.Create(CultureInfo.InvariantCulture, $"Exported {exportedAt.ToLocalTime():d MMM yyyy, HH:mm} with {AccountCountText(accountCount)}. ")
                 : $"Contains {AccountCountText(accountCount)}. ";
             ImportConfirmationText = from +
-                "Importing replaces your preferences and account list on this computer. API keys, tokens and the remote view link here stay as they are.";
+                "Importing replaces your preferences and account list on this computer. API keys, tokens and the remote view link here stay as they are. API organizations on this computer stay.";
             IsImportConfirmationVisible = true;
         }
         finally
@@ -1973,6 +2085,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
             _startupCache?.Clear();
         }
 
+        _ = RefreshAndPublishAsync();
         try
         {
             await _settingsStore.SaveAsync(_settings, CancellationToken.None).ConfigureAwait(true);
@@ -1987,7 +2100,6 @@ public sealed partial class SettingsViewModel : ObservableObject, IFloatingPanel
 
         SettingsTransferMessage = DescribeImportResult(result);
         IsSettingsTransferBusy = false;
-        _ = _pulseOrchestrator.RefreshOnceAsync(RefreshTrigger.Silent, CancellationToken.None);
     }
 
     private void SyncFromImportedSettings()

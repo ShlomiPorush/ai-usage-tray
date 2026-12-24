@@ -99,7 +99,7 @@ public sealed class UsageAlertTracker
         {
             yield return new WindowReading(
                 "session",
-                "Session",
+                usage.SessionLabel,
                 null,
                 ClampPercent(sessionUsed),
                 usage.SessionWindow?.ResetsAt);

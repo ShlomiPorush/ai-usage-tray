@@ -1012,6 +1012,64 @@ body.is-sorting * {
   font-size: 13px;
 }
 
+.spend-line {
+  margin: 10px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.spend-note {
+  margin: 12px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.spend-breakdown {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.spend-breakdown summary {
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.spend-keys {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spend-key {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+}
+
+.spend-key-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spend-key-name {
+  color: var(--ink);
+}
+
+.spend-key-project {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.spend-key-amount {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* Standalone messages -------------------------------------------------- */
 
 .message {

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using costats.Core.Tray;
 
 namespace costats.Application.Settings;
 
@@ -52,6 +53,7 @@ public static class SettingsTransfer
         nameof(AppSettings.RemoteUsageLastSeq),
         nameof(AppSettings.RemoteUsagePendingDeletes),
         nameof(AppSettings.OnboardingState),
+        nameof(AppSettings.ApiOrganizations),
         nameof(AppSettings.FloatingPanelWidth),
         nameof(AppSettings.FloatingPanelHeight),
         nameof(AppSettings.LegacyKeepWidgetOpen),
@@ -193,6 +195,7 @@ public static class SettingsTransfer
         ArgumentNullException.ThrowIfNull(directoryExists);
 
         var source = import.Settings;
+        KeepLocalChoices(target, source);
         foreach (var property in TransferredProperties)
         {
             property.SetValue(target, property.GetValue(source));
@@ -231,6 +234,25 @@ public static class SettingsTransfer
 
         return new SettingsImportResult(missing);
     }
+
+    private static void KeepLocalChoices(AppSettings target, AppSettings source)
+    {
+        source.RemoteViewHiddenProviderIds = [.. source.RemoteViewHiddenProviderIds, .. target.RemoteViewHiddenProviderIds];
+        source.FloatingPanelHiddenProviderIds = WithLocalOrganizations(
+            source.FloatingPanelHiddenProviderIds, target.FloatingPanelHiddenProviderIds, id => id);
+        source.UsageAlertRules = WithLocalOrganizations(
+            source.UsageAlertRules, target.UsageAlertRules, rule => rule.ProviderId);
+        if (TrayAccountFilter.IsApiOrganization(source.PrimaryAccountId ?? string.Empty))
+        {
+            source.PrimaryAccountId = target.PrimaryAccountId;
+        }
+    }
+
+    private static List<T> WithLocalOrganizations<T>(IEnumerable<T> imported, IEnumerable<T> local, Func<T, string> idOf) =>
+    [
+        .. imported.Where(item => !TrayAccountFilter.IsApiOrganization(idOf(item))),
+        .. local.Where(item => TrayAccountFilter.IsApiOrganization(idOf(item)))
+    ];
 
     /// <summary>
     /// Moves <paramref name="path"/> from the source user profile to the target

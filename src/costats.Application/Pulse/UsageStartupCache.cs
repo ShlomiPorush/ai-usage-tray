@@ -287,6 +287,11 @@ public sealed class UsageStartupCache
 
         var type = providerId[..separator];
         var id = providerId[(separator + 1)..];
+        if (TrayAccountFilter.IsApiOrganization(providerId))
+        {
+            return _settings.FindApiOrganization(id)?.ProviderId ?? string.Empty;
+        }
+
         var account = _settings.GetEffectiveAccounts().FirstOrDefault(candidate =>
             string.Equals(candidate.Type, type, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(candidate.Id, id, StringComparison.OrdinalIgnoreCase));

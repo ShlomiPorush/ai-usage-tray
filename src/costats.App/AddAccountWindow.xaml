@@ -112,58 +112,67 @@
 
     <Border CornerRadius="16" BorderBrush="{DynamicResource WindowBorderBrush}" BorderThickness="1" Background="{DynamicResource PanelBgBrush}">
         <StackPanel Margin="30,28,30,26">
-            <TextBlock x:Name="TitleText" Text="Add account" FontSize="22" FontWeight="Bold"
-                       Foreground="{DynamicResource TextPrimaryBrush}" />
-            <TextBlock Text="Pick a provider; only the fields that provider needs are shown."
-                       FontSize="13.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,4" />
+            <StackPanel x:Name="FieldsPanel">
+                <TextBlock x:Name="TitleText" Text="Add account" FontSize="22" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="Pick a provider; only the fields that provider needs are shown."
+                           FontSize="13.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,4" />
 
-            <TextBlock Text="Provider" Style="{StaticResource FieldLabel}" />
-            <ComboBox x:Name="ProviderBox" SelectionChanged="OnProviderChanged" SelectedIndex="0"
-                      AutomationProperties.Name="Provider">
-                <ComboBoxItem Content="Claude" Tag="claude" />
-                <ComboBoxItem Content="OpenAI Codex" Tag="codex" />
-                <ComboBoxItem Content="Z.AI / GLM" Tag="zai" />
-                <ComboBoxItem Content="GitHub Copilot" Tag="copilot" />
-                <ComboBoxItem Content="Google Antigravity" Tag="antigravity" />
-            </ComboBox>
+                <TextBlock Text="Provider" Style="{StaticResource FieldLabel}" />
+                <ComboBox x:Name="ProviderBox" SelectionChanged="OnProviderChanged" SelectedIndex="0"
+                          AutomationProperties.Name="Provider">
+                    <ComboBoxItem Content="Claude" Tag="claude" />
+                    <ComboBoxItem Content="OpenAI Codex" Tag="codex" />
+                    <ComboBoxItem Content="Z.AI / GLM" Tag="zai" />
+                    <ComboBoxItem Content="GitHub Copilot" Tag="copilot" />
+                    <ComboBoxItem Content="Google Antigravity" Tag="antigravity" />
+                    <ComboBoxItem Content="OpenAI API" Tag="openai-api" />
+                </ComboBox>
 
-            <StackPanel x:Name="NamePanel">
-                <TextBlock Text="Display name" Style="{StaticResource FieldLabel}" />
-                <TextBox x:Name="NameBox" MaxLength="24" Style="{StaticResource FieldBox}"
-                         AutomationProperties.Name="Display name" />
-            </StackPanel>
+                <StackPanel x:Name="NamePanel">
+                    <TextBlock Text="Display name" Style="{StaticResource FieldLabel}" />
+                    <TextBox x:Name="NameBox" MaxLength="24" Style="{StaticResource FieldBox}"
+                             AutomationProperties.Name="Display name" />
+                </StackPanel>
 
-            <!-- Claude / Codex: profile folder -->
-            <StackPanel x:Name="FolderPanel">
-                <TextBlock x:Name="FolderLabel" Text="Profile folder (CLAUDE_CONFIG_DIR)" Style="{StaticResource FieldLabel}" />
-                <DockPanel>
-                    <Button Content="..." DockPanel.Dock="Right" Width="46" Margin="8,0,0,0" Padding="0"
-                            Click="OnBrowseClick" Style="{StaticResource DialogButton}"
-                            ToolTip="Browse for a folder" AutomationProperties.Name="Browse for a folder" />
-                    <TextBox x:Name="FolderBox" Style="{StaticResource FieldBox}" FontFamily="Consolas" FontSize="13"
-                             AutomationProperties.LabeledBy="{Binding ElementName=FolderLabel}" />
-                </DockPanel>
-                <TextBlock x:Name="FolderHint" Style="{StaticResource FieldHint}" />
-            </StackPanel>
+                <StackPanel x:Name="FolderPanel">
+                    <TextBlock x:Name="FolderLabel" Text="Profile folder (CLAUDE_CONFIG_DIR)" Style="{StaticResource FieldLabel}" />
+                    <DockPanel>
+                        <Button Content="..." DockPanel.Dock="Right" Width="46" Margin="8,0,0,0" Padding="0"
+                                Click="OnBrowseClick" Style="{StaticResource DialogButton}"
+                                ToolTip="Browse for a folder" AutomationProperties.Name="Browse for a folder" />
+                        <TextBox x:Name="FolderBox" Style="{StaticResource FieldBox}" FontFamily="Consolas" FontSize="13"
+                                 AutomationProperties.LabeledBy="{Binding ElementName=FolderLabel}" />
+                    </DockPanel>
+                    <TextBlock x:Name="FolderHint" Style="{StaticResource FieldHint}" />
+                </StackPanel>
 
-            <!-- Z.AI / Copilot: secret -->
-            <StackPanel x:Name="SecretPanel" Visibility="Collapsed">
-                <TextBlock x:Name="SecretLabel" Text="API key" Style="{StaticResource FieldLabel}" />
-                <PasswordBox x:Name="SecretBox" AutomationProperties.LabeledBy="{Binding ElementName=SecretLabel}" />
-                <TextBlock x:Name="SecretHint" Style="{StaticResource FieldHint}" />
-            </StackPanel>
+                <StackPanel x:Name="SecretPanel" Visibility="Collapsed">
+                    <TextBlock x:Name="SecretLabel" Text="API key" Style="{StaticResource FieldLabel}" />
+                    <PasswordBox x:Name="SecretBox" AutomationProperties.LabeledBy="{Binding ElementName=SecretLabel}" />
+                    <TextBlock x:Name="SecretHint" Style="{StaticResource FieldHint}" />
+                </StackPanel>
 
-            <!-- Antigravity: the agy CLI, no secret -->
-            <StackPanel x:Name="AntigravityPanel" Visibility="Collapsed">
-                <TextBlock x:Name="AntigravityStatusText" FontSize="13" LineHeight="19"
-                           Foreground="{DynamicResource TextSecondaryBrush}"
-                           TextWrapping="Wrap" Margin="0,18,0,0" />
-                <TextBlock Text="Check at most every (minutes)" Style="{StaticResource FieldLabel}" />
-                <TextBox x:Name="AntigravityIntervalBox" MaxLength="3" Width="96" HorizontalAlignment="Left"
-                         Style="{StaticResource FieldBox}" TextChanged="OnAntigravityIntervalChanged"
-                         AutomationProperties.Name="Check at most every (minutes)" />
-                <TextBlock Text="From 5 to 240 minutes. Each check runs agy for a few seconds."
-                           Style="{StaticResource FieldHint}" />
+                <StackPanel x:Name="BudgetPanel" Visibility="Collapsed">
+                    <TextBlock Text="Monthly budget in US dollars (optional)" Style="{StaticResource FieldLabel}" />
+                    <TextBox x:Name="BudgetBox" Width="140" HorizontalAlignment="Left"
+                             Style="{StaticResource FieldBox}"
+                             AutomationProperties.Name="Monthly budget in US dollars (optional)" />
+                    <TextBlock Text="Used to show percent used. For notifications, turn on alerts in Settings &gt; Alerts. It does not limit spending at OpenAI."
+                               Style="{StaticResource FieldHint}" />
+                </StackPanel>
+
+                <StackPanel x:Name="AntigravityPanel" Visibility="Collapsed">
+                    <TextBlock x:Name="AntigravityStatusText" FontSize="13" LineHeight="19"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               TextWrapping="Wrap" Margin="0,18,0,0" />
+                    <TextBlock Text="Check at most every (minutes)" Style="{StaticResource FieldLabel}" />
+                    <TextBox x:Name="AntigravityIntervalBox" MaxLength="3" Width="96" HorizontalAlignment="Left"
+                             Style="{StaticResource FieldBox}" TextChanged="OnAntigravityIntervalChanged"
+                             AutomationProperties.Name="Check at most every (minutes)" />
+                    <TextBlock Text="From 5 to 240 minutes. Each check runs agy for a few seconds."
+                               Style="{StaticResource FieldHint}" />
+                </StackPanel>
             </StackPanel>
             <TextBlock x:Name="ErrorText" FontSize="13" Foreground="#DC2626" Margin="0,14,0,0"
                        TextWrapping="Wrap" Visibility="Collapsed" />

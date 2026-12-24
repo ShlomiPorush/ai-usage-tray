@@ -1,4 +1,5 @@
 using costats.Core.RemoteView;
+using costats.Core.Tray;
 using costats.Application.Windowing;
 
 namespace costats.Application.Settings;
@@ -301,6 +302,31 @@ public sealed class AppSettings : System.Text.Json.Serialization.IJsonOnDeserial
         return true;
     }
 
+    private List<string> remoteViewHiddenProviderIds = [];
+
+    public List<string> RemoteViewHiddenProviderIds
+    {
+        get => remoteViewHiddenProviderIds;
+        set => remoteViewHiddenProviderIds = NormalizeProviderIds(value);
+    }
+
+    public bool IsShownInRemoteView(string providerId) =>
+        !string.IsNullOrWhiteSpace(providerId) &&
+        !remoteViewHiddenProviderIds.Contains(providerId.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    public void SetShownInRemoteView(string providerId, bool shown)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+        {
+            return;
+        }
+
+        var normalized = providerId.Trim();
+        var others = remoteViewHiddenProviderIds
+            .Where(id => !string.Equals(id, normalized, StringComparison.OrdinalIgnoreCase));
+        remoteViewHiddenProviderIds = shown ? [.. others] : [.. others, normalized];
+    }
+
     private static List<string> NormalizeProviderIds(IEnumerable<string>? providerIds) =>
         (providerIds ?? [])
             .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -600,6 +626,27 @@ public sealed class AppSettings : System.Text.Json.Serialization.IJsonOnDeserial
     /// </summary>
     public List<MonitoredAccountSettings>? Accounts { get; set; }
 
+    private List<ApiOrganizationSettings> apiOrganizations = [];
+
+    public List<ApiOrganizationSettings> ApiOrganizations
+    {
+        get => apiOrganizations;
+        set => apiOrganizations = [.. (value ?? []).Where(organization => organization is not null)];
+    }
+
+    public IReadOnlyList<ApiOrganizationSettings> GetSupportedApiOrganizations() =>
+        apiOrganizations.Where(organization => organization.IsSupported).ToList();
+
+    public bool HasUsageAlerts(string providerId) =>
+        !TrayAccountFilter.IsApiOrganization(providerId) ||
+        GetSupportedApiOrganizations().Any(organization =>
+            organization.MonthlyBudgetUsd is not null &&
+            string.Equals(organization.ProviderId, providerId, StringComparison.OrdinalIgnoreCase));
+
+    public ApiOrganizationSettings? FindApiOrganization(string id) =>
+        GetSupportedApiOrganizations().FirstOrDefault(organization =>
+            string.Equals(organization.Id, id, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Returns the configured accounts, falling back to the standard
     /// <c>~/.claude</c> and <c>~/.codex</c> locations on a fresh install.
@@ -679,7 +726,7 @@ public sealed class MonitoredAccountSettings
     public const string CodexType = "codex";
     public const int MaximumDisplayNameLength = 24;
 
-    public string Id { get; set; } = string.Empty;
+    public string Id { get; set => field = value?.Trim() ?? string.Empty; } = string.Empty;
 
     /// <summary>Either <see cref="ClaudeType"/> or <see cref="CodexType"/>.</summary>
     public string Type { get; set; } = CodexType;
